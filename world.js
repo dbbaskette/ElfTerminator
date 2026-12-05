@@ -5,7 +5,9 @@ window.createWorld = function (host) {
   scene.background = new T.Color(0x131d28);
   scene.fog = new T.FogExp2(0x24313c, .022);
   const renderer = new T.WebGLRenderer({antialias:true, powerPreference:'high-performance'});
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio,matchMedia('(any-pointer:coarse)').matches?1.35:1.65));
+  const coarse = matchMedia('(any-pointer:coarse)').matches;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio,coarse?1.35:1.65));
+  const post = createPostFX(T,renderer);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -13,7 +15,7 @@ window.createWorld = function (host) {
   const surface=createRoomSurfaces(T,window.roomAtlas,renderer.capabilities.getMaxAnisotropy());
   const bounds={x:15.5,z:11.5};
   host.appendChild(renderer.domElement);
-  const camera = new T.PerspectiveCamera(54,1,.08,100);
+  const camera = new T.PerspectiveCamera(58,1,.08,100);
   const cube = new T.BoxGeometry(), sphere = new T.SphereGeometry(1,16,12);
   const materials = new Map();
   function material(color,metal=0,glow=0) {
@@ -127,7 +129,7 @@ window.createWorld = function (host) {
       const gr=c.createLinearGradient(0,tipY,0,y);gr.addColorStop(0,'rgba(255,90,7,0)');gr.addColorStop(.5,'rgba(255,111,8,.32)');gr.addColorStop(1,'rgba(255,235,133,.85)');
       c.fillStyle=gr;c.beginPath();c.moveTo(x-8,y);c.bezierCurveTo(x-27,y-35,tipX+9,tipY+20,tipX,tipY);c.bezierCurveTo(tipX+14,tipY+35,x+21,y-29,x+9,y);c.fill()}
   });
-  const fireMat=new T.MeshBasicMaterial({map:fire,transparent:true,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide});
+  const fireMat=new T.MeshBasicMaterial({map:fire,color:new T.Color(2.1,1.9,1.7),transparent:true,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide});
   for(let i=0;i<9;i++){const f=mesh(hearth,new T.PlaneGeometry(.52,.99+i%3*.17),fireMat,(i-4)*.197,.78,.75+random()*.1);f.castShadow=false;flame.push(f)}
   const needles=texture(192,256,(c,w,h)=>{
     c.strokeStyle='#493c27';c.lineWidth=3;c.beginPath();c.moveTo(96,254);c.quadraticCurveTo(83,130,96,7);c.stroke();
@@ -196,12 +198,21 @@ window.createWorld = function (host) {
   const treeNeedles=branchMat.clone();
   mesh(tree,branches,treeNeedles,0,0,0);
   for(let i=0;i<5;i++)cyl(tree,0,1+i*.92,0,.03,1.19-i*.22,1.9,0x193627,18);
-  for(let i=0;i<105;i++){const t=i/104,y=.75+t*4.35,a=t*Math.PI*11,r=(5.35-y)*.34+.06;
-    ball(tree,Math.cos(a)*r,y,Math.sin(a)*r,.043,.043,.043,0xffc56d,0,2.6)}
+  // Fairy lights are instanced so every bulb can twinkle on its own.
+  const twinklers=[],bulbGeometry=new T.SphereGeometry(1,8,6),bulbTint=new T.Color();
+  const bulbColors=[[1,.72,.36],[1,.16,.12],[.2,1,.32],[.22,.5,1],[1,.8,.2],[1,.35,.75]];
+  function fairyLights(parent,points,size){
+    const mesh=new T.InstancedMesh(bulbGeometry,new T.MeshBasicMaterial(),points.length),stamp=new T.Object3D();
+    points.forEach((p,i)=>{stamp.position.copy(p);stamp.scale.setScalar(size);stamp.updateMatrix();mesh.setMatrixAt(i,stamp.matrix);mesh.setColorAt(i,bulbTint.setRGB(1,1,1))});
+    mesh.frustumCulled=false;parent.add(mesh);twinklers.push({mesh,count:points.length,offset:twinklers.length*1.7});return mesh
+  }
+  const treeBulbs=[];
+  for(let i=0;i<130;i++){const t=i/129,y=.75+t*4.35,a=t*Math.PI*13,r=(5.35-y)*.34+.07;treeBulbs.push(V(Math.cos(a)*r,y,Math.sin(a)*r))}
+  const treeLights=fairyLights(tree,treeBulbs,.05);
   for(let i=0;i<60;i++){const y=.8+random()*3.7,a=random()*6.28,r=(5.37-y)*.34;
     ball(tree,Math.cos(a)*r,y,Math.sin(a)*r,.12,.14,.12,[red,brass,cream,0x236b70][i%4],.38)}
   const star=new T.Shape();for(let i=0;i<10;i++){const a=Math.PI/2+i*Math.PI/5,r=i%2?.16:.38;const x=r*Math.cos(a),y=r*Math.sin(a);if(i)star.lineTo(x,y);else star.moveTo(x,y)}star.closePath();
-  mesh(tree,new T.ExtrudeGeometry(star,{depth:.09,bevelEnabled:false}),material(0xffbf57,.22,.55),0,5.78,0);
+  const treeStar=mesh(tree,new T.ExtrudeGeometry(star,{depth:.09,bevelEnabled:false}),new T.MeshStandardMaterial({color:0xffbf57,metalness:.2,roughness:.4,emissive:0xffb347,emissiveIntensity:1.8}),0,5.78,0);
   const treeObstacle=obstacle(tree.position.x,tree.position.z,4.3,4.3,6.4);
   const papers=new Map();
   function wrapPaper(color){
@@ -220,6 +231,60 @@ window.createWorld = function (host) {
   present(tree,1.45,.72,.83,.69,.73,red,brass);present(tree,-.74,1.19,.92,.78,.77,0xd2b079,pine);present(tree,.26,1.56,.85,.53,.66,pine,red);
   const steps=[{x:2.42,z:-8.72,w:1.8,h:2.65,d:1.22},{x:3.45,z:-7.61,w:1.38,h:1.64,d:1.13},{x:4.24,z:-6.56,w:1.19,h:.75,d:1.08}];
   steps.forEach((s,i)=>{present(scene,s.x,s.z,s.w,s.h,s.d,[pine,red,0xd4b27e][i],[brass,cream,red][i]);obstacle(s.x,s.z,s.w,s.d,s.h)});
+  // The eight presents the elves are after sit on their own so they can be carried off.
+  const presents=[],giftPalette=[[red,brass],[pine,cream],[0x2d5fa8,cream],[0xd2b079,red],[0x7a3fa8,brass],[0xf4ead2,red],[0x1f7a78,brass],[0xc8501e,cream]];
+  const haloGeometry=new T.RingGeometry(.52,.62,40);
+  for(let i=0;i<8;i++){
+    const a=(-40+158*i/7)*Math.PI/180,r=i%2?4.25:3.6,x=tree.position.x+r*Math.sin(a),z=tree.position.z+r*Math.cos(a);
+    const g=group(scene,x,0,z),w=.52+random()*.16,h=.4+random()*.2;g.rotation.y=random()*Math.PI;
+    present(g,0,0,w,h,w*(.85+random()*.25),giftPalette[i][0],giftPalette[i][1]);
+    const halo=new T.Mesh(haloGeometry,new T.MeshBasicMaterial({color:new T.Color(.5,2.2,1.1),transparent:true,opacity:.85,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending}));
+    halo.rotation.x=-Math.PI/2;halo.position.y=.07;halo.visible=false;g.add(halo);
+    presents.push({group:g,halo,home:V(x,0,z),turn:g.rotation.y,height:h});
+  }
+  // A toy train circles the tree. It is scenery, but it toots when shot.
+  const trainRadius=3.05,train=group(scene,tree.position.x,0,tree.position.z),trainCars=[];
+  for(const r of [trainRadius-.11,trainRadius+.11]){const rail=mesh(scene,new T.TorusGeometry(r,.014,5,90),material(0x8d8f8a,.6),tree.position.x,.045,tree.position.z);rail.rotation.x=Math.PI/2;rail.castShadow=false}
+  for(let i=0;i<64;i++){const a=i*Math.PI/32,tie=box(scene,tree.position.x+Math.cos(a)*trainRadius,.02,tree.position.z+Math.sin(a)*trainRadius,.34,.025,.07,0x4f3a2a);tie.rotation.y=-a;tie.castShadow=false}
+  for(let i=0;i<3;i++){
+    const car=group(train);trainCars.push(car);
+    box(car,0,.2,0,.3,.07,.62,0x2c2c2c,.4);
+    for(const sx of [-1,1])for(const sz of [-.2,.2]){const wheel=cyl(car,sx*.15,.11,sz,.085,.085,.04,brass,12,.5);wheel.rotation.z=Math.PI/2}
+    if(i===0){
+      const boiler=cyl(car,0,.37,.08,.14,.14,.4,pine,14,.3);boiler.rotation.x=Math.PI/2;
+      box(car,0,.42,-.2,.3,.36,.2,red,.2);box(car,0,.62,-.2,.34,.03,.26,0x2c2c2c,.3);
+      cyl(car,0,.56,.2,.055,.04,.16,0x2c2c2c,10,.4);cyl(car,0,.65,.2,.075,.055,.04,brass,10,.5);
+      ball(car,0,.37,.3,.06,.06,.03,0xffe2a0,0,3);
+    }else{
+      box(car,0,.33,0,.3,.2,.56,i===1?0x2d5fa8:red,.15);
+      for(let k=0;k<3;k++)box(car,(random()-.5)*.1,.47+random()*.05,-.17+k*.17,.13,.13,.13,[brass,cream,pine,0x7a3fa8][(i+k)%4],.1).rotation.y=random();
+    }
+  }
+  // Elf doors along the skirting boards. Elves leave by the exit they came in through.
+  const exits=[{id:'chimney',label:'chimney',kind:'chimney',nav:V(.6,0,-8.55),inside:V(.6,.5,-10.05),leaf:null,open:0,openUntil:0}],doorParts=[];
+  function elfDoor(wallGroup,localX,id,label){
+    const g=group(wallGroup,localX,0,.2);
+    coated(box(g,0,.66,0,1.02,1.32,.1,cream),surface('wood',0xcfb48f,.4,.5));
+    const arch=cyl(g,0,1.32,0,.51,.51,.1,cream,20);arch.rotation.x=Math.PI/2;arch.material=surface('wood',0xcfb48f,.4,.5);
+    const glowMat=new T.MeshBasicMaterial({color:new T.Color(2.4,1.7,.8)});
+    const light=mesh(g,new T.PlaneGeometry(.8,1.5),glowMat,0,.78,.052);light.castShadow=false;
+    const leaf=group(g,-.4,0,.07),panel=box(leaf,.4,.64,0,.8,1.24,.05,red,.1);
+    const top=cyl(leaf,.4,1.26,0,.4,.4,.05,red,18,.1);top.rotation.x=Math.PI/2;
+    ball(leaf,.68,.6,.04,.04,.04,.03,brass,.6);
+    const ring=mesh(leaf,new T.TorusGeometry(.17,.045,6,16),material(0x2c6a3d),.4,.95,.04);
+    ball(leaf,.4,.79,.07,.035,.035,.03,red,.2);
+    box(g,0,.012,.42,1.05,.024,.5,0x7d2a26);
+    const lantern=mesh(g,bulbGeometry,new T.MeshBasicMaterial({color:new T.Color(2.6,1.9,.9)}),0,2.0,.1,.07,.09,.07);lantern.castShadow=false;
+    wallGroup.updateWorldMatrix(true,true);
+    const at=g.localToWorld(V(0,0,0)),out=g.localToWorld(V(0,0,1)).sub(at);
+    doorParts.push(leaf,light,lantern);
+    exits.push({id,label,kind:'door',nav:at.clone().addScaledVector(out,1.15),inside:at.clone().addScaledVector(out,.12),leaf,open:0,openUntil:0});
+  }
+  elfDoor(north,10.6,'door-ne','north door');elfDoor(south,11.4,'door-sw','south door');elfDoor(east,7.3,'door-e','east door');
+  // Furniture the snowballers climb onto: where they stand, and the floor spot they jump from.
+  const perches=[[13.45,1.44,-1.75,11.7,-1.75],[13.45,1.44,1.72,11.7,1.72],[-7.05,1.68,4.42,-7.05,2.95],[-9.67,1.68,5.22,-9.67,6.85],
+    [3.9,1.44,9.7,3.9,8.0],[5.7,1.44,9.7,5.7,8.0],[4.24,.78,-6.56,5.35,-5.6],[-2.7,2.92*1.36,-9.42,-2.7,-8.3]]
+    .map(([x,y,z,fx,fz])=>({spot:V(x,y,z),from:V(fx,0,fz),holder:null}));
   // A pair of reading lamps adds warm light between the seating areas.
   for(const [x,z] of [[11.8,-5.1],[-12.3,6.1]]){
     const g=group(scene,x,0,z);
@@ -278,7 +343,7 @@ window.createWorld = function (host) {
   const moon=new T.DirectionalLight(0x9ac6ef,1.47);moon.position.set(5,6,-5);scene.add(moon);
   const fireLight=new T.PointLight(0xff9736,24,15,2);fireLight.position.set(.6,1.5,-9.25);scene.add(fireLight);
   const robot=group(scene),elf=group(scene);
-  robot.scale.setScalar(.59);elf.scale.setScalar(.47);
+  robot.scale.setScalar(.7);elf.scale.setScalar(.47);
   const reflections=texture(512,256,(c,w,h)=>{
     const grad=c.createLinearGradient(0,0,0,h);grad.addColorStop(0,'#3a4c58');grad.addColorStop(.46,'#6d6255');grad.addColorStop(1,'#31261c');c.fillStyle=grad;c.fillRect(0,0,w,h);
     c.fillStyle='#d6e4eb';c.fillRect(36,65,48,51);c.fillStyle='#f9c587';c.fillRect(280,95,68,42)
@@ -338,11 +403,19 @@ window.createWorld = function (host) {
       const link=mesh(body,new T.TorusGeometry(.071,.021,6,10),material(brass,.64),s*.49,1.84-.16*(1-s*s),-.36-.07*(1-s*s));
       link.rotation.y=j%2?.85:0;link.rotation.z=s*.45;
     }
+    // The furnace core on his back shows the loaded blaster's colour to the chase camera.
+    const coreMat=new T.MeshStandardMaterial({color:0x1a1210,emissive:0xff7a2a,emissiveIntensity:2.4,roughness:.4});
+    const core=mesh(body,new T.CylinderGeometry(.17,.17,.05,20),coreMat,0,1.45,-.5);core.rotation.x=Math.PI/2;
+    const coreRing=mesh(body,new T.TorusGeometry(.2,.03,6,20),material(brass,.64),0,1.45,-.5);
+    for(const s of [-1,1]){
+      cyl(body,s*.32,2.02,-.3,.07,.085,.42,brass,10,.6);cyl(body,s*.32,2.25,-.3,.095,.07,.06,iron,10,.6);
+      mesh(body,sphere,coreMat,s*.5,1.52,-.44,.045,.1,.03);
+    }
     const head=group(body,0,2.16,.01);
     ball(head,0,0,0,.4,.37,.35,iron,.6);ball(head,0,-.1,.29,.26,.22,.26,0x626567,.57);
     box(head,0,-.15,.48,.29,.1,.11,0x292c2a,.4);
     for(const s of [-1,1]){
-      const eye=ball(head,s*.20,.05,.29,.138,.047,.071,0xff3322,.2,2);eye.rotation.z=s*.28;
+      const eye=ball(head,s*.20,.05,.29,.138,.047,.071,0xff3322,.2,3.2);eye.rotation.z=s*.28;
       const brow=box(head,s*.2,.12,.28,.26,.085,.13,0x687169,.5);brow.rotation.z=s*.31;
       const pts=[[.22,.23,0],[.37,.52,-.04],[.57,.66,-.10],[.74,.63,-.15],[.87,.45,-.19],[.83,.31,-.23]];
       for(let j=0;j<pts.length-1;j++){const a=pts[j],b=pts[j+1];rod(head,V(s*a[0],a[1],a[2]),V(s*b[0],b[1],b[2]),.145-j*.023,.125-j*.025,j%2?0x976e41:0xb49360,9,.37)}
@@ -359,19 +432,19 @@ window.createWorld = function (host) {
       mount.rotation.x=T.MathUtils.clamp(-Math.atan2(local.y,Math.hypot(local.x,local.z)),-.92,.8);
       mount.updateWorldMatrix(true,true);
     }
-    return {body,legs,muzzle,equip,pointGun};
+    return {body,legs,muzzle,equip,pointGun,head,mount,coreMat};
   }
   const hunter=buildKrampus(),quarry=createShelfDoll(elf,{T,V,group,mesh,surface,texture});
   function station(type,label,x,z,color){
     const base=group(scene,x,0,z);
     cyl(base,0,.047,0,.56,.65,.095,0x694d39,24,.25);
-    const ring=mesh(base,new T.TorusGeometry(.53,.027,8,40),material(color,.18,.55),0,.105,0);ring.rotation.x=Math.PI/2;
+    const ring=mesh(base,new T.TorusGeometry(.53,.027,8,40),material(color,.18,1.9),0,.105,0);ring.rotation.x=Math.PI/2;
     const display=group(base,0,.55,0),gun=blaster(display,type);gun.scale.setScalar(.64);gun.position.z=-.35;gun.rotation.z=-.18;
     const sign=texture(512,90,(c,w,h)=>{c.fillStyle='rgba(18,26,29,.92)';c.fillRect(4,6,504,76);c.strokeStyle='#e2bd86';c.lineWidth=3;c.strokeRect(4,6,504,76);c.font='bold 31px Arial';c.fillStyle='#fff4d9';c.textAlign='center';c.fillText(label.toUpperCase(),w/2,55)});
     const tag=new T.Sprite(new T.SpriteMaterial({map:sign,transparent:true,depthWrite:false}));tag.position.y=1.17;tag.scale.set(1.9,.335,1);base.add(tag);
-    return {type,base,display}
+    return {type,base,display,x,z,respawn:0}
   }
-  const pickups=[station('snowburst','Snowburst',-2.55,-5.95,0x99e4f3),station('jingle','Jingle repeater',5.85,.65,0xffca76),station('fireball','Yule Log',-3.75,-4.8,0xff7737)];
+  const pickups=[station('snowburst','Snowburst',-1.6,-5.4,0x99e4f3),station('jingle','Jingle repeater',6.4,1.2,0xffca76),station('fireball','Yule Log',-3.4,7.6,0xff7737)];
   // Batch static room geometry by material, keeping the cutaway walls independent.
   function batch(root,exclude){
     const buckets=new Map();root.updateWorldMatrix(true,true);
@@ -385,14 +458,36 @@ window.createWorld = function (host) {
       batch.castShadow=batch.receiveShadow=true;root.add(batch);
     }
   }
-  for(const w of walls)batch(w,new Set(flame));batch(scene,new Set([...walls,robot,elf,...pickups.map(p=>p.base)]));
+  for(const w of walls)batch(w,new Set([...flame,...doorParts]));batch(scene,new Set([...walls,robot,elf,train,treeLights,treeStar,...presents.map(p=>p.group),...pickups.map(p=>p.base)]));
+  // Swags of fairy lights along the picture rail hide with their wall in the cutaway view.
+  for(const w of walls){
+    const length=w===north||w===south?2*bounds.x:2*bounds.z,spans=Math.round(length/3.4),points=[],wire=[];
+    for(let k=0;k<spans;k++)for(let j=0;j<9;j++){
+      const u=(j+.5)/9,x=-length/2+.5+(length-1)*(k+u)/spans,y=8.75-1.05*4*u*(1-u);points.push(V(x,y,.3));
+      const u2=(j+1.5)/9;if(j<8)wire.push(x,y+.05,.3,-length/2+.5+(length-1)*(k+u2)/spans,8.8-1.05*4*u2*(1-u2),.3);
+    }
+    fairyLights(w,points,.075);
+    const cord=new T.BufferGeometry();cord.setAttribute('position',new T.Float32BufferAttribute(wire,3));
+    w.add(new T.LineSegments(cord,new T.LineBasicMaterial({color:0x1b2a20})));
+  }
+  // Slow motes drifting through the lamplight.
+  const moteGeometry=new T.BufferGeometry(),motePoints=[];
+  for(let i=0;i<150;i++)motePoints.push((random()-.5)*2*bounds.x,random(),(random()-.5)*2*bounds.z);
+  moteGeometry.setAttribute('position',new T.Float32BufferAttribute(motePoints,3));
+  const moteMaterial=new T.ShaderMaterial({uniforms:{time:{value:0},scale:{value:400}},transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+    vertexShader:'uniform float time,scale;varying float glint;void main(){vec3 p=position;float seed=p.x*3.1+p.z*1.7;p.y=.4+6.*fract(p.y+time*.012);p.x+=.6*sin(time*.21+seed);p.z+=.6*cos(time*.17+seed*1.3);glint=.5+.5*sin(time*1.3+seed*5.);vec4 mv=modelViewMatrix*vec4(p,1.);gl_Position=projectionMatrix*mv;gl_PointSize=clamp(scale*.035/max(.3,-mv.z),1.,5.);}',
+    fragmentShader:'varying float glint;void main(){float d=length(gl_PointCoord-.5);gl_FragColor=vec4(vec3(1.,.86,.62)*smoothstep(.5,.1,d)*(.15+.5*glint),1.);}'});
+  const motes=new T.Points(moteGeometry,moteMaterial);motes.frustumCulled=false;scene.add(motes);
+  // Krampus carries a soft warm light so he reads against the dark panelling.
+  const heroLight=new T.PointLight(0xffd4a8,7,7.5,1.5);scene.add(heroLight);
+  const treeGlow=new T.PointLight(0x7dff9a,10,10,1.6);treeGlow.position.set(tree.position.x+2.2,2.4,tree.position.z+2.2);scene.add(treeGlow);
   const frostShell=mesh(scene,new T.IcosahedronGeometry(1,1),new T.MeshStandardMaterial({
     color:0xa2f1ff,emissive:0x54b9d4,emissiveIntensity:.45,transparent:true,opacity:.37,flatShading:true,depthWrite:false
   }),0,0,0,.34,.59,.32);
   frostShell.visible=false;frostShell.castShadow=false;
   function showFrost(visible){
     frostShell.visible=visible;
-    if(visible)quarry.aim.getWorldPosition(frostShell.position);
+    if(visible){quarry.aim.getWorldPosition(frostShell.position);frostShell.scale.set(.34,.59,.32).multiplyScalar(elf.scale.x/.47)}
   }
   const glow=texture(64,64,(c,w,h)=>{
     const g=c.createRadialGradient(32,32,0,32,32,32);g.addColorStop(0,'#ffffff');g.addColorStop(.12,'#ffedba');g.addColorStop(.4,'rgba(255,187,108,.48)');g.addColorStop(1,'rgba(255,160,70,0)');c.fillStyle=g;c.fillRect(0,0,w,h)
@@ -408,7 +503,7 @@ window.createWorld = function (host) {
   const shadowMap=texture(64,64,(c)=>{
     const g=c.createRadialGradient(32,32,0,32,32,32);g.addColorStop(0,'rgba(13,9,11,.75)');g.addColorStop(.53,'rgba(13,9,11,.37)');g.addColorStop(1,'rgba(13,9,11,0)');c.fillStyle=g;c.fillRect(0,0,64,64)
   });
-  const contact=new T.Mesh(new T.PlaneGeometry(1.65,1.15),new T.MeshBasicMaterial({map:shadowMap,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
+  const contact=new T.Mesh(new T.PlaneGeometry(1.95,1.4),new T.MeshBasicMaterial({map:shadowMap,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
   contact.rotation.x=-Math.PI/2;scene.add(contact);
   const emberCount=38,embers=new Float32Array(emberCount*3),seeds=[];
   for(let i=0;i<emberCount;i++)seeds.push([random(),random(),random()]);
@@ -416,22 +511,63 @@ window.createWorld = function (host) {
   emberGeometry.setAttribute('position',emberPositions);
   const sparks=new T.Points(emberGeometry,new T.PointsMaterial({color:0xffba76,map:glow,size:.067,transparent:true,blending:T.AdditiveBlending,depthWrite:false}));
   sparks.frustumCulled=false;scene.add(sparks);
-  const observer=new ResizeObserver(()=>{const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()});observer.observe(host);
-  function resize(){const w=host.clientWidth,h=host.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
-  function render(t){
+  let quality='high';
+  function resize(){
+    const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;
+    renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+    post.setSize(renderer.domElement.width,renderer.domElement.height)
+  }
+  // high: bloom + MSAA. medium: bloom at a lower pixel ratio. low: direct rendering without sun shadows.
+  function setQuality(level){
+    quality=level;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,level==='high'?(coarse?1.5:1.75):level==='medium'?1.25:1));
+    post.setQuality(level!=='low',level==='high'?4:0);key.castShadow=level!=='low';
+    key.shadow.mapSize.setScalar(level==='high'?2048:1024);if(key.shadow.map){key.shadow.map.dispose();key.shadow.map=null}
+    resize()
+  }
+  const observer=new ResizeObserver(resize);observer.observe(host);
+  let lastTime=0,trainAngle=0,trainBoost=0;
+  const trainHead=V();
+  function tootTrain(){trainBoost=3.2}
+  function render(t,look={}){
+    const dt=Math.min(.1,Math.max(0,t-lastTime));lastTime=t;
     treeShow.render(t,camera);
     flurry.uniforms.time.value=t;flurry.uniforms.pixelScale.value=renderer.domElement.height||400;
+    moteMaterial.uniforms.time.value=t;moteMaterial.uniforms.scale.value=renderer.domElement.height||400;
     north.visible=camera.position.z>-bounds.z+.1;south.visible=camera.position.z<bounds.z-.1;west.visible=camera.position.x>-bounds.x+.1;east.visible=camera.position.x<bounds.x-.1;
     flame.forEach((f,i)=>f.scale.y=.91+.17*Math.sin(t*6.5+i*2.5));fireLight.intensity=24+2.5*Math.sin(t*7)+1.6*Math.sin(t*11.6);
     for(const {base,display} of pickups)if(base.visible){display.rotation.y=t*1.15;display.position.y=.49+.085*Math.sin(t*2.6)}
     contact.position.set(robot.position.x,.043,robot.position.z);contact.rotation.z=robot.rotation.y;
+    heroLight.position.set(robot.position.x-Math.sin(robot.rotation.y)*.9,2.5,robot.position.z-Math.cos(robot.rotation.y)*.9);
     const flashPower=Math.max(0,1-(performance.now()-flashAt)/95);
-    flash.visible=flashPower>0;flash.scale.setScalar(.48*flashPower);flashLight.intensity=flashPower*9;
+    flash.visible=flashPower>0;flash.scale.setScalar(.62*flashPower);flashLight.intensity=flashPower*12;
     for(let i=0;i<emberCount;i++){
       const [a,b,c]=seeds[i],age=(b+t*(.18+c*.13))%1;
       emberPositions.setXYZ(i,.6+(a-.5)*2.2+Math.sin(t*1.7+b*11)*age*.16,.7+age*(1.5+c*.8),-9.77+c*.25+age*.19)
     }emberPositions.needsUpdate=true;
-    renderer.render(scene,camera)
+    // Each string chases its own pattern; a few bulbs sparkle white.
+    for(const string of twinklers){
+      for(let i=0;i<string.count;i++){
+        const [r,g,b]=bulbColors[(i+string.offset|0)%bulbColors.length];
+        const wave=.5+.5*Math.sin(t*2.1+i*.9+string.offset),spark=Math.max(0,Math.sin(t*5.3+i*12.9898+string.offset*3))**24;
+        const level=.55+1.9*wave*wave+3*spark;
+        string.mesh.setColorAt(i,bulbTint.setRGB(r*level+spark,g*level+spark,b*level+spark))
+      }
+      string.mesh.instanceColor.needsUpdate=true
+    }
+    treeGlow.color.setHSL((t*.05)%1,.75,.6);treeStar.rotation.y=t*.8;
+    trainBoost=Math.max(0,trainBoost-dt);trainAngle+=dt*(.5+trainBoost*.9);
+    trainCars.forEach((car,i)=>{
+      const a=trainAngle-i*.245;car.position.set(Math.cos(a)*trainRadius,0,Math.sin(a)*trainRadius);car.rotation.y=-a;
+    });
+    trainCars[0].getWorldPosition(trainHead);trainHead.y=.4;
+    for(const exit of exits)if(exit.leaf){
+      exit.open+=((t<exit.openUntil?1:0)-exit.open)*Math.min(1,dt*9);exit.leaf.rotation.y=-exit.open*1.85
+    }
+    const u=post.uniforms;u.time.value=t;
+    u.frost.value=look.frost||0;u.aberration.value=look.aberration||0;u.vignette.value=.48+(look.vignette||0);
+    if(look.flash)u.flash.value.set(look.flash[0],look.flash[1],look.flash[2],look.flash[3]);else u.flash.value.w=0;
+    post.render(scene,camera)
   }
   const dog=createFamilyDog(scene,{T,V,group,mesh,ball,box,rod,material,texture});
   const firFlame=texture(96,160,c=>{
@@ -450,7 +586,9 @@ window.createWorld = function (host) {
   });
   const treeShow=createTreeShow(T,scene,tree,treeObstacle,treeNeedles,firFlame,glow);
   const fireballGlow=new T.SpriteMaterial({map:glow,color:0xff6924,blending:T.AdditiveBlending,transparent:true,depthWrite:false});
-  return {fireballGlow,treeShow,dog,scene,camera,renderer,robot,elf,hunter,quarry,obstacles,bounds,mantel,steps,pickups,render,resize,showFrost,flashMuzzle}
+  const kit={T,V,group,mesh,box,ball,cyl,rod,material,texture,surface};
+  setQuality(coarse?'medium':'high');
+  return {kit,post,glow,fireballGlow,treeShow,dog,scene,camera,renderer,robot,elf,hunter,quarry,obstacles,bounds,mantel,steps,pickups,presents,exits,perches,trainHead,tootTrain,render,resize,setQuality,showFrost,flashMuzzle,get quality(){return quality},hearth:V(.6,1,-10)}
 };
 
 // The tree keeps its movement obstacle. Shots use the narrower outline of its branches.

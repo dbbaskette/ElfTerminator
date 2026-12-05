@@ -1,0 +1,117 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+require('../rules.js');
+const R = globalThis.KrampusRules;
+
+test('a seed replays the same random sequence', () => {
+  const a = R.mulberry(42), b = R.mulberry(42), c = R.mulberry(43);
+  const first = [a(), a(), a()];
+  assert.deepEqual(first, [b(), b(), b()]);
+  assert.notDeepEqual(first, [c(), c(), c()]);
+  assert.ok(first.every(value => value >= 0 && value < 1));
+});
+
+test('waves introduce elf types gradually and put Jingles on every fifth', () => {
+  assert.deepEqual(R.waveSpec(1).counts, {thief: 4, frost: 0, scout: 0, brute: 0});
+  assert.ok(R.waveSpec(2).counts.frost > 0);
+  assert.ok(R.waveSpec(3).counts.scout > 0);
+  assert.ok(R.waveSpec(4).counts.brute > 0);
+  for (let n = 1; n <= 30; n++) {
+    const spec = R.waveSpec(n);
+    assert.equal(spec.boss, n % 5 === 0);
+    assert.equal(spec.bossHp > 0, spec.boss);
+    assert.equal(spec.total, Object.values(spec.counts).reduce((sum, count) => sum + count, 0));
+    assert.ok(spec.name);
+  }
+});
+
+test('overtime keeps getting harder after the campaign', () => {
+  for (let n = 2; n <= 30; n++) {
+    const before = R.waveSpec(n - 1), now = R.waveSpec(n);
+    assert.ok(now.speed >= before.speed);
+    assert.ok(now.interval <= before.interval);
+    assert.ok(now.concurrent >= before.concurrent);
+    assert.ok(now.grab <= before.grab);
+  }
+  assert.equal(R.waveSpec(10).grab, 1);
+  assert.ok(R.waveSpec(20).speed > R.waveSpec(10).speed + .4);
+  assert.ok(R.waveSpec(15).bossHp > R.waveSpec(5).bossHp);
+});
+
+test('a wave queue holds exactly its spec and opens with thieves', () => {
+  for (const n of [1, 4, 9, 15]) {
+    const spec = R.waveSpec(n), queue = R.waveQueue(spec, R.mulberry(n));
+    assert.equal(queue.length, spec.total);
+    for (const type of Object.keys(spec.counts)) assert.equal(queue.filter(item => item === type).length, spec.counts[type]);
+    assert.deepEqual(queue.slice(0, 2), ['thief', 'thief']);
+  }
+});
+
+test('blitz ramps with the clock', () => {
+  const rand = R.mulberry(3);
+  const early = R.blitzSpawn(0, rand), late = R.blitzSpawn(80, rand);
+  assert.equal(early.type, 'thief');
+  assert.ok(late.interval < early.interval);
+  assert.ok(late.concurrent > early.concurrent);
+  assert.ok(late.speed > early.speed);
+});
+
+test('the combo multiplier steps every three tags and caps at eight', () => {
+  assert.equal(R.comboMultiplier(0), 1);
+  assert.equal(R.comboMultiplier(2), 1);
+  assert.equal(R.comboMultiplier(3), 2);
+  assert.equal(R.comboMultiplier(11), 4);
+  assert.equal(R.comboMultiplier(500), 8);
+});
+
+test('every perk changes the stats it advertises', () => {
+  for (const perk of R.PERKS) {
+    const stats = R.applyPerk(R.baseStats(), perk.id);
+    assert.notDeepEqual(stats, R.baseStats(), perk.id);
+  }
+  assert.throws(() => R.applyPerk(R.baseStats(), 'nope'));
+  const twice = R.applyPerk(R.applyPerk(R.baseStats(), 'frostbite'), 'frostbite');
+  assert.equal(twice.frostEvery, 4);
+});
+
+test('perk offers are distinct, respect caps and only restock after a loss', () => {
+  const rand = R.mulberry(9);
+  for (let i = 0; i < 50; i++) {
+    const offer = R.offerPerks({}, rand, 0);
+    assert.equal(offer.length, 3);
+    assert.equal(new Set(offer.map(perk => perk.id)).size, 3);
+    assert.ok(!offer.some(perk => perk.id === 'restock'));
+  }
+  const maxed = Object.fromEntries(R.PERKS.map(perk => [perk.id, perk.max]));
+  assert.deepEqual(R.offerPerks(maxed, rand, 3), []);
+  delete maxed.restock;
+  assert.deepEqual(R.offerPerks(maxed, rand, 3).map(perk => perk.id), ['restock']);
+  assert.deepEqual(R.offerPerks(maxed, rand, 0), []);
+});
+
+test('bounties come three at a time without repeats', () => {
+  const picks = R.pickBounties(R.mulberry(5));
+  assert.equal(picks.length, 3);
+  assert.equal(new Set(picks.map(item => item.id)).size, 3);
+  for (const item of R.BOUNTIES) assert.ok(item.goal > 0 && item.stat && item.text);
+});
+
+test('ranks climb with the score and name the next one', () => {
+  assert.equal(R.rankFor('heist', 0).name, 'Lump of Coal');
+  assert.equal(R.rankFor('heist', 0).next.name, 'Stocking Stuffer');
+  assert.equal(R.rankFor('heist', 1e9).name, 'Krampus Legend');
+  assert.equal(R.rankFor('heist', 1e9).next, null);
+  assert.ok(R.rankFor('blitz', 30000).index > R.rankFor('blitz', 3999).index);
+  for (const table of Object.values(R.RANKS)) for (let i = 1; i < table.length; i++) assert.ok(table[i][0] > table[i - 1][0]);
+});
+
+test('the leaderboard keeps the best five and reports where a run landed', () => {
+  let list = [];
+  for (const score of [500, 900, 100, 700, 300]) list = R.recordScore(list, {score}).list;
+  assert.deepEqual(list.map(entry => entry.score), [900, 700, 500, 300, 100]);
+  const top = R.recordScore(list, {score: 1000});
+  assert.equal(top.place, 0);
+  assert.equal(top.list.length, 5);
+  assert.equal(R.recordScore(list, {score: 50}).place, -1);
+  assert.equal(R.recordScore(null, {score: 5}).place, 0);
+});

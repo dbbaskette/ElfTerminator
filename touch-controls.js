@@ -1,17 +1,17 @@
-// Each thumb owns one pointer until release or cancellation.
+// Each thumb owns one pointer until release or cancellation. The pad moves and strafes; the other thumb aims.
 function createTouchControls({host,pad,trigger,active,look,fire}) {
-  let stick=null, gesture=null, drive=0, turn=0;
+  let stick=null, gesture=null, drive=0, strafe=0;
   const clamp=v=>Math.max(-1,Math.min(1,v));
   function readStick(e){
     const rect=pad.getBoundingClientRect(),travel=rect.width*.34;
     let x=(e.clientX-rect.left-rect.width/2)/travel,y=(e.clientY-rect.top-rect.height/2)/travel;
     const length=Math.max(1,Math.hypot(x,y));x/=length;y/=length;
     const axis=(v,dead)=>Math.sign(v)*Math.max(0,(Math.abs(v)-dead)/(1-dead));
-    drive=-axis(y,.12);turn=-axis(x,.19)*(.93-.50*Math.abs(drive));
+    drive=-axis(y,.12);strafe=axis(x,.12);
     pad.firstElementChild.style.transform='translate('+x*travel*.72+'px,'+y*travel*.72+'px)';
   }
   function stopStick(){
-    stick=null;drive=turn=0;pad.firstElementChild.style.transform='';
+    stick=null;drive=strafe=0;pad.firstElementChild.style.transform='';
   }
   pad.onpointerdown=e=>{
     if(!active()||stick!==null)return;
@@ -44,5 +44,5 @@ function createTouchControls({host,pad,trigger,active,look,fire}) {
   }
   trigger.onpointermove=move;trigger.onpointerup=trigger.onpointercancel=trigger.onlostpointercapture=end;
   host.onpointerup=host.onpointercancel=host.onlostpointercapture=end;
-  return {begin,move,reset(){gesture=null;stopStick()},get drive(){return drive},get turn(){return turn},get firing(){return !!gesture?.button}};
+  return {begin,move,reset(){gesture=null;stopStick()},get drive(){return drive},get strafe(){return strafe},get firing(){return !!gesture?.button}};
 }

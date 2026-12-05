@@ -81,10 +81,10 @@ function createFamilyDog(scene, {T,V,group,mesh,ball,box,rod,material,texture}) 
     scene.add(parcel);
     for(const s of stamps)s.life=0;prints.count=foot=strideTime=0;
   }
-  function step(dt,player){
+  function step(dt,player,rate=1){
     let event;
     if(age<0){
-      timer-=dt;
+      timer-=dt*rate;
       if(timer<=0){age=0;carrying=true;dog.visible=parcel.visible=true;head.add(parcel);
         parcel.position.set(0,-.25,.46);parcel.rotation.set(-.15,.18,.08);event='arrives'}
     }
