@@ -171,6 +171,11 @@ function createArcadeAudio(music) {
       case 'multi': { const o = bus(null, 1); for (let i = 0; i < 3; i++) bell(o, t + i * .05, scale[Math.min(scale.length - 1, n + i * 2)], .18, .7); break; }
       case 'hit': { const o = bus(at, .8); grit(o, t, 1900, 350, .12, .7); tone(o, t, 260, 110, .1, .5); break; }
       case 'combobreak': { const o = bus(null, .5); tone(o, t, 330, 160, .25, .3, 'triangle'); break; }
+      case 'rampage': { const o = bus(null, 1.1); grit(o, t, 300, 4200, .45, .5); for (const [i, hz] of [392, 523, 659, 784, 1047].entries()) tone(o, t + i * .055, hz, hz * 1.01, .2, .26, 'sawtooth'); chord(o, t + .3, [523, 784, 1047], .6, .1, 'sawtooth'); break; }
+      case 'gold': { const o = bus(at, 1); for (let i = 0; i < 7; i++) bell(o, t + i * .07, 1568 + (i % 3) * 262 + i * 40, .09, .5); break; }
+      case 'jackpot': { const o = bus(null, 1.1); for (const [i, hz] of [784, 988, 1175, 1568, 1976, 2349].entries()) bell(o, t + i * .06, hz, .2, .7); chord(o, t + .36, [784, 988, 1175, 1568], .7, .09); break; }
+      case 'clutch': { const o = bus(null, 1); tone(o, t, 196, 392, .16, .4, 'sawtooth'); bell(o, t + .12, 784, .24); bell(o, t + .2, 1175, .26); break; }
+      case 'lightsout': { const o = bus(null, 1); tone(o, t, 440, 55, .9, .5, 'sawtooth'); grit(o, t, 2400, 120, .9, .5, .7, 'lowpass'); tone(o, t + .85, 62, 58, .5, .6); break; }
       case 'bounty': { const o = bus(null, 1); chord(o, t, [523, 659, 784], .25, .13); chord(o, t + .16, [659, 784, 1047], .5, .13); break; }
       // Flow
       case 'click': { const o = bus(null, .6); tone(o, t, 900, 600, .05, .3, 'square'); break; }
