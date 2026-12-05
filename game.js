@@ -7,6 +7,7 @@
   const blasters={
     peppermint:{name:'Peppermint blaster',capacity:6,range:12,speed:28,delay:.29,spread:[0],color:0xeaf7ff,tone:510},
     snowburst:{name:'Snowburst',capacity:4,range:9,speed:23,delay:.52,spread:[-.081,0,.081],color:0xa9eaf8,tone:345},
+    fireball:{name:'Yule Log fireballer',capacity:4,range:16,speed:19,delay:.55,spread:[0],color:0xff7626},
     jingle:{name:'Jingle repeater',capacity:12,range:18,speed:35,delay:.15,spread:[0],color:0xffcc6c,tone:860}
   };
   let weapon='peppermint',magazines={peppermint:6},route=[],legTime=0,perchWait=0,seatPose=1;
@@ -90,7 +91,7 @@
     fire:(x,y)=>shoot(x,y,true)
   });
   $('bearing').tabIndex=touchDevice.matches?0:-1;
-  let blitz=false, gifts=0;
+  let blitz=false, gifts=0,treeSnowAt=Infinity;
   function display(id,value){
     const el=$(id);if(el.textContent!==value)el.textContent=value;
   }
@@ -104,8 +105,8 @@
     if(!combo.hidden){display('chain-label','Chain ×'+chain+' · Next hit ×'+Math.min(3,chain+1));$('chain-time').style.transform='scaleX('+Math.min(1,left/CHAIN_WINDOW)+')'}
     $('dash').disabled=dashCooldown>0;
     display('dash-state',dashCooldown>0?dashCooldown.toFixed(1)+'s':(touchDevice.matches?'Ready':'Shift'));
-    $('weapon-switch').classList.toggle('charged',frostReady);
-    display('weapon-name',frostReady?'Frost shot':blasters[weapon].name);
+    $('weapon-switch').classList.toggle('charged',frostReady&&weapon!=='fireball');
+    display('weapon-name',frostReady&&weapon!=='fireball'?'Frost shot':blasters[weapon].name);
 
   }
   function note(message,duration=1.25,priority=false){if(noticeTime>0&&!priority)return;if(priority)noticeTime=duration;$('feedback').textContent=message;feedbackTime=duration}
@@ -126,7 +127,7 @@
     for(const p of pickups){
       if(!p.base.visible||robot.position.distanceToSquared(p.base.position)>.85*.85)continue;
       p.base.visible=false;magazines[p.type]=blasters[p.type].capacity;equip(p.type);
-      note(blasters[p.type].name+(touchDevice.matches?' collected · Tap loadout to switch':' collected · Q to switch'),2);audio.cue('equip')
+      note(p.type==='fireball'?'Yule Log loaded · Give the tree a light!':blasters[p.type].name+(touchDevice.matches?' collected · Tap loadout to switch':' collected · Q to switch'),2);audio.cue('equip')
     }
   }
   async function start(){
@@ -137,7 +138,7 @@
     closeDialog();resetInput();arena.classList.add('playing');
     try{if(!world){world=createWorld(host);duel=createSnowballDuel(world.scene);host.querySelector('canvas').setAttribute('aria-label',touchDevice.matches?'3D chase arena. Left pad drives, swipe to look, tap the elf or hold Fire to shoot.':'3D chase arena. W and S drive and reverse. A and D steer. Aim with the arrow keys and fire with Space, or point and click.');host.onpointerdown=e=>{if(touch.begin(e,false))return;if(e.pointerType==='touch'||e.pointerType==='pen')return;if(mode==='active'&&e.button===0){setSight(e.clientX,e.clientY);heldPointer={id:e.pointerId,x:e.clientX,y:e.clientY};shoot(e.clientX,e.clientY)}}}}
     catch(err){audio.transport(false);mode='menu';arena.classList.remove('playing');host.replaceChildren();showDialog('3D graphics unavailable','<p>Enable hardware acceleration in your browser, then launch the mission again.</p>',[['Back',closeDialog]]);console.error(err);return}
-    clearEffects();blitz=$('mission-variant').value==='blitz';gifts=0;world.dog.reset();$('gift-marker').hidden=true;world.resize();route=escapeRoute(world);world.elf.position.copy(route[0]);world.robot.position.set(-1.1,0,-3.15);
+    clearEffects();blitz=$('mission-variant').value==='blitz';gifts=0;world.dog.reset();world.treeShow.reset();treeSnowAt=Infinity;$('gift-marker').hidden=true;world.resize();route=escapeRoute(world);world.elf.position.copy(route[0]);world.robot.position.set(-1.1,0,-3.15);
     duel.reset();world.showFrost(false);world.quarry.head.rotation.z=0;dashTime=dashCooldown=frozen=dodges=penalties=shots=landedShots=clockSeconds=calloutTime=noticeTime=snowOverlay=dashPuffTime=0;
     vault=null;lastRefuge=null;refugePause=0;frostReady=false;elfVelocity.set(0,0,0);$('hit-callout').textContent='';$('hud').classList.remove('danger','snowed');
     lookPitch=touchDevice.matches?.14:0;sightHold=0;nextBounty();driveSpeed=steerSpeed=footDistance=kick=points=chain=chainEnds=0;taggedWith.clear();sight.set(0,0);
@@ -189,6 +190,7 @@
     let best=points;
     try{best=Math.max(points,Number(localStorage.getItem(blitz?'krampus-blitz-points':'krampus-drive-points'))||0);localStorage.setItem(blitz?'krampus-blitz-points':'krampus-drive-points',String(best))}catch{}
     hud();stats=(blitz?'Jingle Blitz':'Holiday Hunt')+' · '+stats;stats+=' Score <b>'+points+'</b> · Best <b>'+best+'</b>.';stats+='<br>'+ (bountyDone?'Bounty paid (+350)':'Bounty missed')+' · '+bounties[bountyIndex]+'.';
+    if(world.treeShow.triggered)stats+='<br>Tree lighting ceremony · +250';
     const details='<dl class="round-stats"><div><dt>Accuracy</dt><dd>'+accuracy+'%</dd></div><div><dt>Perfect dodges</dt><dd>'+dodges+'</dd></div><div><dt>Gifts</dt><dd>'+gifts+'</dd></div><div><dt>Snowball penalty</dt><dd>'+penalties+'s</dd></div></dl>';
     showDialog(won?'Elf captured':'The elf escaped','<p>'+stats+'</p>'+details,[['Play again',replay],[blitz?'Try Holiday Hunt':'Try Jingle Blitz',()=>{$('mission-variant').value=blitz?'hunt':'blitz';replay()}],['Main menu',menu]],menu)
   }
@@ -285,10 +287,14 @@
     const depth=Math.max(.1,origin.clone().sub(sightRay.ray.origin).dot(direction));
     const launch=sightRay.ray.at(depth,new T.Vector3());
     const muzzleOffset=origin.clone().sub(launch);
-    const spec=blasters[weapon],icy=frostReady,volley={hit:false};shots++;frostReady=false;kick=1;
+    const spec=blasters[weapon],icy=frostReady&&weapon!=='fireball',volley={hit:false};shots++;if(icy)frostReady=false;kick=1;
     world.flashMuzzle(weapon);
     for(const angle of spec.spread){
       const dir=direction.clone().applyAxisAngle(new T.Vector3(0,1,0),angle),m=effectMesh(false);m.position.copy(origin);
+      if(weapon==='fireball'){
+        m.scale.setScalar(1.7);m.material.emissiveIntensity=1.9;
+        const halo=new T.Sprite(world.fireballGlow);halo.scale.setScalar(.53);m.add(halo);
+      }
       if(icy){
         iceMaterial??=new T.MeshStandardMaterial({color:0x9cf9ff,emissive:0x39d2ed,emissiveIntensity:1.2});
         m.material=iceMaterial;m.scale.setScalar(1.7)
@@ -318,7 +324,8 @@
       p.copy(b.launch).addScaledVector(b.dir,b.distance).addScaledVector(b.muzzleOffset,Math.max(0,1-b.distance/1.05));
       const center=world.quarry.aim.getWorldPosition(new T.Vector3());
       const segment=new T.Line3(before,p),close=segment.closestPointToPoint(center,true,new T.Vector3());
-      const obstruction=world.obstacles.some(o=>Math.abs(p.x-o.x)<o.w/2&&Math.abs(p.z-o.z)<o.d/2&&p.y<o.height-.045);
+      const treeContact=world.treeShow.contact(before,p);
+      const obstruction=treeContact||world.obstacles.some(o=>o!==world.treeShow.obstacle&&Math.abs(p.x-o.x)<o.w/2&&Math.abs(p.z-o.z)<o.d/2&&p.y<o.height-.045);
       // Cover the doll's head and legs as well as its torso, including the snowball radius.
       const axis=new T.Vector3(center.x,T.MathUtils.clamp(close.y,center.y-.27,center.y+.28),center.z);
       const hit=!obstruction&&close.distanceTo(axis)<(b.byTouch?.32+Math.min(.20,b.distance*.022):.32)&&hitGrace<=0;
@@ -347,7 +354,11 @@
         $('hit-callout').textContent=b.icy?'FROZEN!':vault?'SHELF HOP!':midair?'AIR SHOT!':'+'+earned;calloutTime=b.icy?1.65:.64;
         audio.cue(b.icy?'frost':'hit');hud()
       }
-      if(!hit&&(obstruction||p.y<.05)&&!b.volley.impact){b.volley.impact=true;audio.cue('impact');burst(p,7,true)}
+      if(treeContact&&b.weapon==='fireball'&&world.treeShow.ignite(treeContact,elapsed)){
+        points+=250;landedShots++;treeSnowAt=elapsed+5;
+        note('Tree lighting ceremony! +250',2.7,true);audio.cue('tree')
+      }
+      if(!hit&&!(treeContact&&b.weapon==='fireball')&&(obstruction||p.y<.05)&&!b.volley.impact){b.volley.impact=true;audio.cue('impact');burst(p,7,true)}
       if(hit||obstruction||b.distance>=b.range-.001||p.y<.05){world.scene.remove(b.mesh);snowballs.splice(i,1);if(!hit&&b.distance>=b.range-.001&&world.robot.position.distanceTo(world.elf.position)>b.range)note('Close the distance',.85)}
     }
     updateParticles(dt);
@@ -456,6 +467,9 @@
     else if(weapon==='jingle'){
       if(heldPointer)shoot();
       else if(keys.has('Space'))shoot();
+    }
+    if(elapsed>=treeSnowAt){
+      treeSnowAt=Infinity;audio.cue('sprinkler');note('Star sprinkler deployed. Christmas saved.',2.2,true)
     }
     projectiles(dt);if(hits<GOAL){
       snowballDuel(dt);

@@ -58,6 +58,9 @@ function createArcadeAudio(music) {
       case 'peppermint': sine(t,154,40,.32,.81);grit(t,1800,200,.26,.91);grit(t+.048,3900,820,.12,.54);break;
       case 'snowburst': sine(t,117,33,.48,.88);grit(t,1240,150,.43,1.2);grit(t+.044,3500,470,.29,.72);break;
       case 'jingle': sine(t,179,57,.18,.52);grit(t,2700,550,.16,.88);bell(t+.012,526,.07);break;
+      case 'fireball': sine(t,115,34,.42,.62);grit(t,510,2100,.33,.92);break;
+      case 'tree': grit(t,480,2100,.56,.82);bell(t+.12,392,.20);bell(t+.32,349,.17);bell(t+.55,261,.19);break;
+      case 'sprinkler': bell(t,1046,.18);grit(t+.1,3900,1400,.65,.55);break;
       case 'step': sine(t,104,41,.15,.33);grit(t,640,160,.14,.41);grit(t+.032,2130,1150,.07,.20);break;
       case 'dash': grit(t,400,3300,.26,1.0);sine(t,60,165,.24,.36,'triangle');break;
       case 'reload': grit(t,490,2600,.19,.71);grit(t+.23,2900,520,.16,.67);break;
