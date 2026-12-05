@@ -64,6 +64,7 @@ function createArcadeAudio(music) {
       case 'latch': grit(t,3500,650,.095,.68);sine(t,280,80,.08,.25);break;
       case 'hit': sine(t,172,57,.25,.68);grit(t,1900,350,.30,.96);bell(t+.055,466,.12);break;
       case 'impact': grit(t,1650,315,.19,.46);sine(t,115,55,.13,.20);break;
+      case 'bark': for(const gap of [0,.23]){sine(t+gap,325,118,.14,.32,'sawtooth');grit(t+gap,950,460,.16,.53)}break;
       case 'warning': bell(t,277,.28);bell(t+.25,293.66,.21);break;
       case 'snowed': grit(t,3200,170,.50,1.13);sine(t,120,36,.41,.78);break;
       case 'vault': grit(t,640,3400,.32,.59);bell(t+.07,622,.12);break;

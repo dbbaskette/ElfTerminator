@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id);
   const arena=$('arena'), host=$('gamehost'), dialog=$('dialog');
   const T=window.THREE;
-  const DURATION=75, GOAL=5;
+  const DURATION=75, GOAL=5, CHAIN_WINDOW=4.25;
   const blasters={
     peppermint:{name:'Peppermint blaster',capacity:6,range:12,speed:28,delay:.29,spread:[0],color:0xeaf7ff,tone:510},
     snowburst:{name:'Snowburst',capacity:4,range:9,speed:23,delay:.52,spread:[-.081,0,.081],color:0xa9eaf8,tone:345},
@@ -14,8 +14,8 @@
   const audio=createArcadeAudio($('score-music'));
   let world=null, mode='menu', sound=true, hits=0, remaining=DURATION;
   let reloadTime=0,cooldown=0,feedbackTime=0,hitFlash=0;
-  let elapsed=0,lastFrame=0,waypoint=0,runFrame=0,dialogExit=null,stickId=null;
-  let touchX=0,touchY=0,aimYaw=0,hitGrace=0,heldPointer=null;
+  let elapsed=0,lastFrame=0,waypoint=0,runFrame=0,dialogExit=null;
+  let aimYaw=0,hitGrace=0,heldPointer=null;
   let duel,routeVariant=Math.floor(Math.random()*2),dashTime=0,dashCooldown=0,dashHeading;
   let frozen=0,frostReady=false,dodges=0,penalties=0,shots=0,landedShots=0,clockSeconds=0,calloutTime=0;
   let vault=null,lastRefuge=null,refugePause=0,captureStart=0;
@@ -66,7 +66,7 @@
     if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();
   }catch{showDialog('Fullscreen unavailable','<p>Use your browser’s fullscreen command to expand the arena.</p>',[['Back',closeDialog]],closeDialog)}};
   document.addEventListener('fullscreenchange',()=>fullButton.setAttribute('aria-pressed',String(!!document.fullscreenElement)));
-  function resetInput(){heldPointer=null;keys.clear();touchX=touchY=0;stickId=null;$('stick').firstElementChild.style.transform=''}
+  function resetInput(){heldPointer=null;keys.clear();touch.reset()}
   function closeDialog(){dialogExit=null;if(dialog.open)dialog.close()}
   function showDialog(title,body,actions,onEscape){
     closeDialog();$('dialog-title').textContent=title;$('dialog-body').innerHTML=body;
@@ -77,10 +77,20 @@
   dialog.addEventListener('cancel',e=>{e.preventDefault();dialogExit?.()});
   function controls(){
     const back=mode==='paused'?pauseMenu:closeDialog;
-    showDialog('Controls','<p>Tag the elf five times in 75 seconds. Aim ahead of a running target. Air shots, quick follow-ups and hits with different blasters earn extra points.</p><dl><div><dt>Drive / reverse</dt><dd><kbd>W</kbd> <kbd>S</kbd></dd></div><div><dt>Turn left / right</dt><dd><kbd>A</kbd> <kbd>D</kbd></dd></div><div><dt>Place sight and fire</dt><dd><kbd>Mouse + click</kbd> / tap</dd></div><div><dt>Aim left, right, up, down</dt><dd><kbd>← ↑ ↓ →</kbd></dd></div><div><dt>Center sight</dt><dd><kbd>C</kbd></dd></div><div><dt>Fire through sight</dt><dd><kbd>Space</kbd></dd></div><div><dt>Dash / reload / switch</dt><dd><kbd>Shift</kbd> <kbd>R</kbd> <kbd>Q</kbd></dd></div><div><dt>Pause</dt><dd><kbd>Esc</kbd></dd></div></dl><p>Walk over a blaster to equip it. Dash clear of a closing snowball ring to charge a frost shot.</p>'+(touchDevice.matches?'<p>Push the pad to drive. Roll it left or right to steer. Tap where you want the snowball to go.</p>':''),[['Got it',back]],back)
+    if(touchDevice.matches){
+      showDialog('Touch controls','<p>Push the left pad to drive and steer. Swipe the scene to turn quickly or look up. Tap the elf to shoot, or hold FIRE and drag to aim a stream of shots.</p><p>Dash when a snowball ring closes. Walk over parcels and blasters to collect them. Empty blasters reload automatically.</p>',[['Got it',back]],back);return
+    }
+    showDialog('Controls','<p>Tag the elf five times before time runs out. Aim ahead of a running target. Air shots, quick follow-ups and hits with different blasters earn extra points.</p><dl><div><dt>Drive / reverse</dt><dd><kbd>W</kbd> <kbd>S</kbd></dd></div><div><dt>Turn left / right</dt><dd><kbd>A</kbd> <kbd>D</kbd></dd></div><div><dt>Place sight and fire</dt><dd><kbd>Mouse + click</kbd> / tap</dd></div><div><dt>Aim left, right, up, down</dt><dd><kbd>← ↑ ↓ →</kbd></dd></div><div><dt>Center sight</dt><dd><kbd>C</kbd></dd></div><div><dt>Fire through sight</dt><dd><kbd>Space</kbd></dd></div><div><dt>Dash / reload / switch</dt><dd><kbd>Shift</kbd> <kbd>R</kbd> <kbd>Q</kbd></dd></div><div><dt>Pause</dt><dd><kbd>Esc</kbd></dd></div></dl><p>Walk over a blaster to equip it. Dash clear of a closing snowball ring to charge a frost shot.</p>',[['Got it',back]],back)
   }
   $('controls').onclick=controls;
-  const touchDevice=matchMedia('(pointer:coarse)');
+  const touchDevice=matchMedia('(any-pointer:coarse)');
+  const touch=createTouchControls({
+    host,pad:$('stick'),trigger:$('touch-fire'),active:()=>mode==='active',
+    look(dx,dy){aimYaw-=dx;lookPitch=T.MathUtils.clamp(lookPitch+dy,-.68,1.00);sight.set(0,0);cameraStep(0);paintSight()},
+    fire:(x,y)=>shoot(x,y,true)
+  });
+  $('bearing').tabIndex=touchDevice.matches?0:-1;
+  let blitz=false, gifts=0;
   function display(id,value){
     const el=$(id);if(el.textContent!==value)el.textContent=value;
   }
@@ -89,6 +99,9 @@
     display('timer',pair(Math.floor(sec/60))+':'+pair(sec%60));
     display('ammo',reloadTime>0?'Reloading':magazines[weapon]+' / '+blasters[weapon].capacity);
     display('score',hits+' / '+GOAL);display('points',String(points));
+    const combo=$('combo'),left=chainEnds-elapsed;
+    combo.hidden=!(chain&&left>0);
+    if(!combo.hidden){display('chain-label','Chain ×'+chain+' · Next hit ×'+Math.min(3,chain+1));$('chain-time').style.transform='scaleX('+Math.min(1,left/CHAIN_WINDOW)+')'}
     $('dash').disabled=dashCooldown>0;
     display('dash-state',dashCooldown>0?dashCooldown.toFixed(1)+'s':(touchDevice.matches?'Ready':'Shift'));
     $('weapon-switch').classList.toggle('charged',frostReady);
@@ -96,7 +109,7 @@
 
   }
   function note(message,duration=1.25,priority=false){if(noticeTime>0&&!priority)return;if(priority)noticeTime=duration;$('feedback').textContent=message;feedbackTime=duration}
-  function clearEffects(){for(const p of [...particles,...snowballs])world.scene.remove(p.mesh);particles.length=0;snowballs.length=0}
+  function clearEffects(){if(impactRing)impactRing.visible=false;for(const p of [...particles,...snowballs])world.scene.remove(p.mesh);particles.length=0;snowballs.length=0}
   function equip(type){
     weapon=type;reloadTime=0;world.hunter.equip(type);
     $('weapon-name').textContent=blasters[type].name;$('intel-weapon').textContent=blasters[type].name;
@@ -113,7 +126,7 @@
     for(const p of pickups){
       if(!p.base.visible||robot.position.distanceToSquared(p.base.position)>.85*.85)continue;
       p.base.visible=false;magazines[p.type]=blasters[p.type].capacity;equip(p.type);
-      note(blasters[p.type].name+' collected · Q to switch',2);audio.cue('equip')
+      note(blasters[p.type].name+(touchDevice.matches?' collected · Tap loadout to switch':' collected · Q to switch'),2);audio.cue('equip')
     }
   }
   async function start(){
@@ -122,20 +135,20 @@
     $('start').disabled=false;
 
     closeDialog();resetInput();arena.classList.add('playing');
-    try{if(!world){world=createWorld(host);duel=createSnowballDuel(world.scene);host.querySelector('canvas').setAttribute('aria-label','3D chase arena. W and S drive and reverse. A and D steer. Aim with the arrow keys and fire with Space, or point and click.');host.onpointerdown=e=>{if(mode==='active'&&e.button===0){setSight(e.clientX,e.clientY);heldPointer={id:e.pointerId,x:e.clientX,y:e.clientY};shoot(e.clientX,e.clientY)}}}}
+    try{if(!world){world=createWorld(host);duel=createSnowballDuel(world.scene);host.querySelector('canvas').setAttribute('aria-label',touchDevice.matches?'3D chase arena. Left pad drives, swipe to look, tap the elf or hold Fire to shoot.':'3D chase arena. W and S drive and reverse. A and D steer. Aim with the arrow keys and fire with Space, or point and click.');host.onpointerdown=e=>{if(touch.begin(e,false))return;if(e.pointerType==='touch'||e.pointerType==='pen')return;if(mode==='active'&&e.button===0){setSight(e.clientX,e.clientY);heldPointer={id:e.pointerId,x:e.clientX,y:e.clientY};shoot(e.clientX,e.clientY)}}}}
     catch(err){audio.transport(false);mode='menu';arena.classList.remove('playing');host.replaceChildren();showDialog('3D graphics unavailable','<p>Enable hardware acceleration in your browser, then launch the mission again.</p>',[['Back',closeDialog]]);console.error(err);return}
-    clearEffects();world.resize();route=escapeRoute(world);world.elf.position.copy(route[0]);world.robot.position.set(-1.1,0,-3.15);
+    clearEffects();blitz=$('mission-variant').value==='blitz';gifts=0;world.dog.reset();$('gift-marker').hidden=true;world.resize();route=escapeRoute(world);world.elf.position.copy(route[0]);world.robot.position.set(-1.1,0,-3.15);
     duel.reset();world.showFrost(false);world.quarry.head.rotation.z=0;dashTime=dashCooldown=frozen=dodges=penalties=shots=landedShots=clockSeconds=calloutTime=noticeTime=snowOverlay=dashPuffTime=0;
     vault=null;lastRefuge=null;refugePause=0;frostReady=false;elfVelocity.set(0,0,0);$('hit-callout').textContent='';$('hud').classList.remove('danger','snowed');
-    lookPitch=sightHold=0;nextBounty();driveSpeed=steerSpeed=footDistance=kick=points=chain=chainEnds=0;taggedWith.clear();sight.set(0,0);
-    remaining=DURATION;hits=0;magazines={peppermint:blasters.peppermint.capacity};equip('peppermint');
-    world.pickups.forEach(p=>p.base.visible=true);reloadTime=cooldown=hitFlash=hitGrace=elapsed=legTime=0;
+    lookPitch=touchDevice.matches?.14:0;sightHold=0;nextBounty();driveSpeed=steerSpeed=footDistance=kick=points=chain=chainEnds=0;taggedWith.clear();sight.set(0,0);
+    remaining=blitz?45:DURATION;hits=0;magazines={peppermint:blasters.peppermint.capacity};if(blitz)magazines.jingle=blasters.jingle.capacity;equip(blitz?'jingle':'peppermint');
+    world.pickups.forEach(p=>p.base.visible=!(blitz&&p.type==='jingle'));reloadTime=cooldown=hitFlash=hitGrace=elapsed=legTime=0;
     waypoint=0;perchWait=4.2;seatPose=1;poseElf(0);
     aimYaw=Math.PI;
     world.robot.rotation.y=aimYaw;world.elf.rotation.y=.20;cameraStep(1,true);
-    mode='active';$('hud').hidden=false;$('system-status').textContent='Mission active';hud();note(touchDevice.matches?'Push to drive · Drag sideways to turn · Tap to fire':'W/S drive · A/D turn · Arrows aim · Space fires',4.5);audio.cue('start');
+    mode='active';$('hud').hidden=false;$('system-status').textContent='Mission active';hud();note(touchDevice.matches?'Left pad drives · Swipe to look · Tap elf to fire':'W/S drive · A/D turn · Arrows aim · Space fires',4.5);audio.cue('start');
     lastFrame=performance.now();cancelAnimationFrame(runFrame);runFrame=requestAnimationFrame(frame);
-    if(matchMedia('(max-width:600px)').matches)arena.scrollIntoView({block:'start'});
+    if(!touchDevice.matches&&matchMedia('(max-width:600px)').matches)arena.scrollIntoView({block:'start'});
   }
   $('start').onclick=start;
   function pauseMenu(){showDialog('Mission paused','<p>The clock is paused. Your target is right where you left it.</p>',[['Resume',resume],['Controls',controls],['Exit',menu]],resume)}
@@ -157,10 +170,10 @@
     paintSight()
   }
   function paintSight(){
-    const el=$('sight');el.style.left=(sight.x+1)*50+'%';el.style.top=(1-sight.y)*50+'%';
+    const el=$('sight');el.classList.toggle('tagged',hitFlash>0);el.style.left=(sight.x+1)*50+'%';el.style.top=(1-sight.y)*50+'%';
     el.classList.toggle('firing',kick>.1);
   }
-  host.onpointermove=e=>{if(mode==='active'&&e.pointerType!=='touch')setSight(e.clientX,e.clientY)};
+  host.onpointermove=e=>{if(mode!=='active')return;if(e.pointerType==='touch'||e.pointerType==='pen')touch.move(e);else setSight(e.clientX,e.clientY)};
   function releasePointer(e){if(heldPointer?.id===e.pointerId)heldPointer=null}
   window.addEventListener('pointerup',releasePointer);window.addEventListener('pointercancel',releasePointer);
   $('pause').onclick=pause;document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});window.addEventListener('blur',pause);
@@ -168,22 +181,22 @@
     mode='ended';audio.transport(false);audio.cue(won?'win':'loss');resetInput();$('system-status').textContent=won?'Mission complete':'Mission ended';
     let stats=hits+' of '+GOAL+' hits landed.';if(won){
       const seconds=clockSeconds.toFixed(1);let record=Number(seconds);
-      try{const previous=Number(localStorage.getItem('krampus-drive-time'));if(previous>0)record=Math.min(record,previous);localStorage.setItem('krampus-drive-time',String(record))}catch{}
+      try{const previous=Number(localStorage.getItem(blitz?'krampus-blitz-time':'krampus-drive-time'));if(previous>0)record=Math.min(record,previous);localStorage.setItem(blitz?'krampus-blitz-time':'krampus-drive-time',String(record))}catch{}
       stats='Five hits in <b>'+seconds+'s</b>. Personal best <b>'+record.toFixed(1)+'s</b>.';
       points+=Math.ceil(remaining)*10;
     }
     const accuracy=shots?Math.round(100*landedShots/shots):0;
     let best=points;
-    try{best=Math.max(points,Number(localStorage.getItem('krampus-drive-points'))||0);localStorage.setItem('krampus-drive-points',String(best))}catch{}
-    hud();stats+=' Score <b>'+points+'</b> · Best <b>'+best+'</b>.';stats+='<br>'+ (bountyDone?'Bounty paid (+350)':'Bounty missed')+' · '+bounties[bountyIndex]+'.';
-    const details='<dl class="round-stats"><div><dt>Accuracy</dt><dd>'+accuracy+'%</dd></div><div><dt>Perfect dodges</dt><dd>'+dodges+'</dd></div><div><dt>Snowball penalty</dt><dd>'+penalties+'s</dd></div></dl>';
-    showDialog(won?'Elf captured':'The elf escaped','<p>'+stats+'</p>'+details,[['Play again',replay],['Main menu',menu]],menu)
+    try{best=Math.max(points,Number(localStorage.getItem(blitz?'krampus-blitz-points':'krampus-drive-points'))||0);localStorage.setItem(blitz?'krampus-blitz-points':'krampus-drive-points',String(best))}catch{}
+    hud();stats=(blitz?'Jingle Blitz':'Holiday Hunt')+' · '+stats;stats+=' Score <b>'+points+'</b> · Best <b>'+best+'</b>.';stats+='<br>'+ (bountyDone?'Bounty paid (+350)':'Bounty missed')+' · '+bounties[bountyIndex]+'.';
+    const details='<dl class="round-stats"><div><dt>Accuracy</dt><dd>'+accuracy+'%</dd></div><div><dt>Perfect dodges</dt><dd>'+dodges+'</dd></div><div><dt>Gifts</dt><dd>'+gifts+'</dd></div><div><dt>Snowball penalty</dt><dd>'+penalties+'s</dd></div></dl>';
+    showDialog(won?'Elf captured':'The elf escaped','<p>'+stats+'</p>'+details,[['Play again',replay],[blitz?'Try Holiday Hunt':'Try Jingle Blitz',()=>{$('mission-variant').value=blitz?'hunt':'blitz';replay()}],['Main menu',menu]],menu)
   }
   function reload(){
     if(mode!=='active'||magazines[weapon]===blasters[weapon].capacity||reloadTime>0)return;
     reloadTime=1.05;note('Reloading blaster',1.05);audio.cue('reload');hud()
   }
-  $('touch-reload').onclick=reload;
+
   window.addEventListener('keydown',e=>{
     if(dialog.open)return;
     if(mode==='active'){
@@ -196,11 +209,6 @@
     }
   });
   window.addEventListener('keyup',e=>keys.delete(e.code));
-  function stickMove(e){const pad=$('stick'),r=pad.getBoundingClientRect();let x=(e.clientX-r.left-r.width/2)/30,y=(e.clientY-r.top-r.height/2)/30;
-    const len=Math.max(1,Math.hypot(x,y));touchX=x/len;touchY=y/len;pad.firstElementChild.style.transform='translate('+touchX*24+'px,'+touchY*24+'px)'}
-  $('stick').onpointerdown=e=>{stickId=e.pointerId;e.currentTarget.setPointerCapture(stickId);stickMove(e)};
-  $('stick').onpointermove=e=>{if(e.pointerId===stickId)stickMove(e)};
-  $('stick').onlostpointercapture=()=>{stickId=null;touchX=touchY=0;$('stick').firstElementChild.style.transform=''};
   function blocked(x,z,r=.48){
     if(Math.abs(x)>world.bounds.x-.35-r||Math.abs(z)>world.bounds.z-.35-r)return true;
     return world.obstacles.some(o=>Math.abs(o.x-x)<o.w/2+r&&Math.abs(o.z-z)<o.d/2+r)
@@ -209,10 +217,15 @@
     const p=actor.position;if(!blocked(p.x+dx,p.z,r))p.x+=dx;if(!blocked(p.x,p.z+dz,r))p.z+=dz;
   }
   function movement(){
-    const forward=Number(keys.has('KeyW'))-Number(keys.has('KeyS'))-touchY;
-    const turnInput=Number(keys.has('KeyA'))-Number(keys.has('KeyD'))-touchX;
+    const forward=Number(keys.has('KeyW'))-Number(keys.has('KeyS'))+touch.drive;
+    const turnInput=Number(keys.has('KeyA'))-Number(keys.has('KeyD'))+touch.turn;
     return {drive:T.MathUtils.clamp(forward,-1,1),turn:T.MathUtils.clamp(turnInput,-1,1)}
   }
+  let bearingTurn=0,bearingTilt=0;
+  $('bearing').onclick=()=>{
+    if(mode!=='active'||!touchDevice.matches)return;
+    aimYaw+=bearingTurn;lookPitch=T.MathUtils.clamp(lookPitch+bearingTilt,-.68,1);sight.set(0,0);cameraStep(0);paintSight();
+  };
   function dash(){
     if(mode!=='active'||dashCooldown>0)return;
     const sign=movement().drive<-.1?-1:1;
@@ -261,8 +274,8 @@
     fluffMat??=new T.MeshStandardMaterial({color:0xfff1d7,roughness:1});
     const m=new T.Mesh(fluff?fluffGeo:snowGeo,fluff?fluffMat:ballMaterials.get(weapon));world.scene.add(m);return m
   }
-  let iceMaterial;
-  function shoot(x,y){
+  let iceMaterial,trailGeometry,impactRing;const trailMaterials=new Map();
+  function shoot(x,y,byTouch=false){
     if(mode!=='active'||cooldown>0||reloadTime>0)return;if(!magazines[weapon]){reload();return}
     if(x!==undefined)setSight(x,y);
     sightRay.setFromCamera(sight,world.camera);
@@ -280,10 +293,17 @@
         iceMaterial??=new T.MeshStandardMaterial({color:0x9cf9ff,emissive:0x39d2ed,emissiveIntensity:1.2});
         m.material=iceMaterial;m.scale.setScalar(1.7)
       }
-      snowballs.push({mesh:m,dir,launch,muzzleOffset,icy,volley,weapon,distance:0,speed:spec.speed,range:spec.range})
+      if(!reducedMotion.matches){
+        trailGeometry??=new T.ConeGeometry(.055,.57,7);
+        const tint=icy?0x82ecff:spec.color;
+        if(!trailMaterials.has(tint))trailMaterials.set(tint,new T.MeshBasicMaterial({color:tint,transparent:true,opacity:.52,depthWrite:false}));
+        const trail=new T.Mesh(trailGeometry,trailMaterials.get(tint));
+        trail.position.copy(dir).multiplyScalar(-.28);trail.quaternion.setFromUnitVectors(new T.Vector3(0,-1,0),dir);m.add(trail);
+      }
+      snowballs.push({mesh:m,byTouch,dir,launch,muzzleOffset,icy,volley,weapon,distance:0,speed:spec.speed,range:spec.range})
     }
     magazines[weapon]--;cooldown=spec.delay;hud();audio.cue(weapon);
-    if(magazines[weapon]===0)note('Magazine empty · Reload',1.2);
+    if(magazines[weapon]===0){if(byTouch)reload();else note('Magazine empty · Reload',1.2)}
   }
   function burst(pos,count=38,snow=false){
     for(let i=0;i<count;i++){
@@ -301,12 +321,19 @@
       const obstruction=world.obstacles.some(o=>Math.abs(p.x-o.x)<o.w/2&&Math.abs(p.z-o.z)<o.d/2&&p.y<o.height-.045);
       // Cover the doll's head and legs as well as its torso, including the snowball radius.
       const axis=new T.Vector3(center.x,T.MathUtils.clamp(close.y,center.y-.27,center.y+.28),center.z);
-      const hit=!obstruction&&close.distanceTo(axis)<.32&&hitGrace<=0;
+      const hit=!obstruction&&close.distanceTo(axis)<(b.byTouch?.32+Math.min(.20,b.distance*.022):.32)&&hitGrace<=0;
       if(hit){
         if(!b.volley.hit){b.volley.hit=true;landedShots++}
-        hits++;perchWait=0;hitGrace=.32;hitFlash=.4;burst(close);
+        hits++;perchWait=0;hitGrace=.32;hitFlash=.4;burst(close,touchDevice.matches?24:38);
+        if(!reducedMotion.matches){
+          if(!impactRing){
+            impactRing=new T.Mesh(new T.RingGeometry(.30,.33,40),new T.MeshBasicMaterial({transparent:true,depthWrite:false,side:T.DoubleSide}));
+            world.scene.add(impactRing);
+          }
+          impactRing.position.copy(close);impactRing.material.color.setHex(b.icy?0xabfcff:0xffe8a3);
+        }
         const midair=world.elf.position.y>.2&&Math.abs(elfVelocity.y)>.25;
-        chain=elapsed<=chainEnds?Math.min(chain+1,3):1;chainEnds=elapsed+3.25;
+        chain=elapsed<=chainEnds?Math.min(chain+1,3):1;chainEnds=elapsed+CHAIN_WINDOW;
         const variety=taggedWith.size>0&&!taggedWith.has(b.weapon)?100:0;
         const earned=100*chain+(midair?125:0)+variety+(b.icy?100:0);
         taggedWith.add(b.weapon);points+=earned;
@@ -326,6 +353,11 @@
     updateParticles(dt);
   }
   function updateParticles(dt){
+    if(impactRing){
+      impactRing.visible=hitFlash>.12;
+      impactRing.quaternion.copy(world.camera.quaternion);
+      impactRing.scale.setScalar(1+(.4-hitFlash)*4);impactRing.material.opacity=hitFlash*1.8;
+    }
     for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.life-=dt;p.vel.y-=dt*4.9;p.mesh.position.addScaledVector(p.vel,dt);p.mesh.rotation.x+=dt*3;
       if(p.mesh.position.y<.085){p.mesh.position.y=.085;p.vel.multiplyScalar(.73);p.vel.y=Math.abs(p.vel.y)*.22}
       if(p.life<.34)p.mesh.scale.multiplyScalar(Math.exp(-dt*5));
@@ -334,7 +366,7 @@
   }
   function planVault(){
     const refuges=route.filter(p=>p.refuge && p.refuge!==lastRefuge);
-    refuges.sort((a,b)=>b.distanceToSquared(world.robot.position)-a.distanceToSquared(world.robot.position));
+    refuges.sort((a,b)=>a.distanceToSquared(world.robot.position)-b.distanceToSquared(world.robot.position));
     const to=refuges[0];
     vault={from:world.elf.position.clone(),to,index:route.indexOf(to),progress:0};
     lastRefuge=to.refuge;perchWait=0;refugePause=0;
@@ -351,7 +383,7 @@
       elf.position.y+=4.1*Math.sin(Math.PI*t);
       elf.rotation.y=turn(elf.rotation.y,Math.atan2(vault.to.x-vault.from.x,vault.to.z-vault.from.z),dt*9);
       if(t===1){
-        waypoint=vault.index;legTime=0;refugePause=1.65;vault=null;
+        waypoint=vault.index;legTime=0;refugePause=touchDevice.matches?2.5:1.65;vault=null;
         burst(elf.position,14,true);audio.cue('impact');
       }
       return
@@ -420,11 +452,21 @@
     elfVelocity.copy(elf.position).sub(previousElf).divideScalar(dt);
     cameraStep(dt);world.robot.updateMatrixWorld(true);
     sightRay.setFromCamera(sight,world.camera);hunter.pointGun(sightRay.ray.at(11,new T.Vector3()));
-    if(weapon==='jingle'){
+    if(touch.firing)shoot(undefined,undefined,true);
+    else if(weapon==='jingle'){
       if(heldPointer)shoot();
       else if(keys.has('Space'))shoot();
     }
-    projectiles(dt);if(hits<GOAL)snowballDuel(dt);
+    projectiles(dt);if(hits<GOAL){
+      snowballDuel(dt);
+      const event=world.dog.step(dt,robot.position);
+      if(event==='arrives'){audio.cue('bark');note('Pip stole a present!',2,true)}
+      if(event==='drops')note('Pip dropped it! Drive over the green gift.',2.4,true);
+      if(event==='found'){
+        gifts++;points+=200;remaining+=4;frostReady=true;
+        burst(world.dog.parcel.position,18,true);audio.cue('frost');note('Gift! +4s · +200 · Frost shot ready',2.4,true)
+      }
+    }
   }
   function frame(now){
     if(mode==='captured'){
@@ -439,9 +481,8 @@
     }
     if(mode!=='active')return;
     const delta=Math.max(0,(now-lastFrame)/1000);lastFrame=now;
-    // Debit wall-clock time at low frame rates, while bounding every physics step.
-    clockSeconds+=Math.min(delta,remaining);
-    const simulated=Math.min(delta,.20);remaining=Math.max(0,remaining-(delta-simulated));
+    // The timer and the chase advance together, including the first GPU warm-up frame.
+    const simulated=Math.min(delta,.20);clockSeconds+=Math.min(simulated,remaining);
     let left=simulated;while(left>.000001&&remaining>0&&hits<GOAL){const step=Math.min(left,1/60);simulate(step);left-=step}
     const marker=$('elf-marker'),point=world.quarry.aim.getWorldPosition(new T.Vector3());
     point.y+=.60;point.project(world.camera);marker.hidden=point.z< -1||point.z>1||Math.abs(point.x)>1||Math.abs(point.y)>1;
@@ -452,7 +493,14 @@
       const angle=Math.atan2(offset.x,offset.z)-aimYaw;
       const left=Math.sin(angle)>0;
       const degrees=Math.round(Math.abs(Math.atan2(Math.sin(angle),Math.cos(angle)))*180/Math.PI);
-      bearing.textContent=degrees<12?(point.y>0?'ELF ABOVE · AIM ↑':'ELF BELOW · AIM ↓'):(left?'◀  ELF  ':'ELF  ▶  ')+degrees+'°';bearing.style.left=left?'12px':'auto';bearing.style.right=left?'auto':'12px';
+      bearingTurn=degrees<12?0:(left?1:-1)*Math.min(degrees,55)*Math.PI/180;
+      bearingTilt=degrees<12?(point.y>0?.24:-.24):0;
+      bearing.textContent=degrees<12?(point.y>0?'ELF ABOVE · AIM ↑':'ELF BELOW · AIM ↓'):(left?'◀  ELF  ':'ELF  ▶  ')+degrees+'°';if(touchDevice.matches)bearing.textContent+=' · TAP TO TURN';bearing.style.left=left?'12px':'auto';bearing.style.right=left?'auto':'12px';
+    }
+    const gift=$('gift-marker');gift.hidden=true;
+    if(world.dog.available){
+      const p=world.dog.parcel.position.clone();p.y+=.56;p.project(world.camera);
+      if(Math.abs(p.x)<.94&&Math.abs(p.y)<.88&&p.z>=-1&&p.z<=1){gift.hidden=false;gift.style.left=(p.x+1)*50+'%';gift.style.top=(1-p.y)*50+'%'}
     }
     paintSight();world.showFrost(frozen>0);hud();world.render(elapsed);
     if(hits>=GOAL){

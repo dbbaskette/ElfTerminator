@@ -5,7 +5,7 @@ window.createWorld = function (host) {
   scene.background = new T.Color(0x131d28);
   scene.fog = new T.FogExp2(0x24313c, .022);
   const renderer = new T.WebGLRenderer({antialias:true, powerPreference:'high-performance'});
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.65));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio,matchMedia('(any-pointer:coarse)').matches?1.35:1.65));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping;
@@ -71,11 +71,34 @@ window.createWorld = function (host) {
     walls.push(g);return g;
   }
   const north=wall(0,-bounds.z,0,2*bounds.x),south=wall(0,bounds.z,Math.PI,2*bounds.x),west=wall(-bounds.x,0,Math.PI/2,2*bounds.z),east=wall(bounds.x,0,-Math.PI/2,2*bounds.z);
+  // Two drifting depths of snow behind the glass, shared across all five windows.
+  const snowfall=new T.BufferGeometry(),flakes=[];
+  for(let i=0;i<80;i++)flakes.push((i*.618034)%1,(i*.754878)%1,(i*.381966)%1);
+  snowfall.setAttribute('position',new T.Float32BufferAttribute(flakes,3));
+  const flurry=new T.ShaderMaterial({
+    uniforms:{time:{value:0},pixelScale:{value:400}},
+    transparent:true,depthWrite:false,
+    vertexShader:`
+      uniform float time, pixelScale;
+      varying float brightness;
+      void main(){
+        float depth=position.z;
+        vec2 uv=fract(position.xy+vec2(time*(.018+.022*depth)+.018*sin(time+position.y*9.),-time*(.068+.09*depth)));
+        vec4 view=modelViewMatrix*vec4((uv-.5)*vec2(2.52,2.62),0.,1.);
+        gl_Position=projectionMatrix*view;
+        gl_PointSize=clamp(pixelScale*(.013+.025*depth)/max(.1,-view.z),1.,4.);
+        brightness=.26+.49*depth;
+      }`,
+    fragmentShader:`
+      varying float brightness;
+      void main(){float r=length(gl_PointCoord-.5);gl_FragColor=vec4(.85,.93,1.,brightness*(1.-smoothstep(.2,.5,r)));}`
+  });
   function windowPane(p,x){const g=group(p,x,4.7,.24);g.scale.set(1.45,1.45,1.2);
     coated(box(g,0,0,0,2.84,2.94,.13,cream),surface('wood',0xc8aa89,1,2));
     const image=window.winterView,ox=((x+16)*.065)%1;
     const view=texture(512,512,(c,w,h)=>c.drawImage(image,ox*(image.width-image.height),0,image.height,image.height,0,0,w,h));
     const pane=mesh(g,new T.PlaneGeometry(2.55,2.66),new T.MeshBasicMaterial({map:view,color:0xcad9eb}),0,0,.08);pane.castShadow=false;
+    const snow=new T.Points(snowfall,flurry);g.add(snow);snow.position.z=.097;snow.frustumCulled=false;
     for(const [xx,yy,w,h] of [[0,0,.075,2.83],[0,0,2.66,.077],[-1.37,0,.135,2.97],[1.37,0,.135,2.97],[0,1.46,2.84,.13]])
       coated(box(g,xx,yy,.17,w,h,.11,cream),surface('wood',0xc2a27f,1,.7));
     coated(box(g,0,-1.51,.19,3.09,.14,.48,cream),surface('wood',0xbc9d77,2,.5));
@@ -388,6 +411,7 @@ window.createWorld = function (host) {
   const observer=new ResizeObserver(()=>{const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()});observer.observe(host);
   function resize(){const w=host.clientWidth,h=host.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
   function render(t){
+    flurry.uniforms.time.value=t;flurry.uniforms.pixelScale.value=renderer.domElement.height||400;
     north.visible=camera.position.z>-bounds.z+.1;south.visible=camera.position.z<bounds.z-.1;west.visible=camera.position.x>-bounds.x+.1;east.visible=camera.position.x<bounds.x-.1;
     flame.forEach((f,i)=>f.scale.y=.91+.17*Math.sin(t*6.5+i*2.5));fireLight.intensity=24+2.5*Math.sin(t*7)+1.6*Math.sin(t*11.6);
     for(const {base,display} of pickups)if(base.visible){display.rotation.y=t*1.15;display.position.y=.49+.085*Math.sin(t*2.6)}
@@ -400,5 +424,6 @@ window.createWorld = function (host) {
     }emberPositions.needsUpdate=true;
     renderer.render(scene,camera)
   }
-  return {scene,camera,renderer,robot,elf,hunter,quarry,obstacles,bounds,mantel,steps,pickups,render,resize,showFrost,flashMuzzle}
+  const dog=createFamilyDog(scene,{T,V,group,mesh,ball,box,rod,material,texture});
+  return {dog,scene,camera,renderer,robot,elf,hunter,quarry,obstacles,bounds,mantel,steps,pickups,render,resize,showFrost,flashMuzzle}
 };
