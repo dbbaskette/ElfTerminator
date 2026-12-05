@@ -118,3 +118,128 @@ function createShelfDoll(parent, {T, V, group, mesh, surface, texture}) {
   seam(head,thread,[[.027,.269,.198],[.009,.369,.149],[-.038,.463,.083],[-.104,.531,.017],[-.205,.58,-.056]],.0035);
   return {body,legs,knees,arms,head,aim:group(body,0,1.27,0)};
 }
+
+// Lightweight horde elves. Each one is seven draw calls built from vertex-coloured, merged parts.
+function createElfMinionKit(T, feltMap) {
+  'use strict';
+  const tint = new T.Color(), matrix = new T.Matrix4(), euler = new T.Euler(), quat = new T.Quaternion();
+  function part(geometry, hex, x = 0, y = 0, z = 0, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
+    const geo = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+    geo.applyMatrix4(matrix.compose(new T.Vector3(x, y, z), quat.setFromEuler(euler.set(rx, ry, rz)), new T.Vector3(sx, sy, sz)));
+    const count = geo.attributes.position.count, colors = new Float32Array(count * 3);
+    const paint = typeof hex === 'function' ? hex : () => hex, p = geo.attributes.position;
+    for (let i = 0; i < count; i += 3) {
+      // Colour whole triangles so stripes stay crisp.
+      tint.setHex(paint((p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3));
+      for (let k = 0; k < 3; k++) colors.set([tint.r, tint.g, tint.b], (i + k) * 3);
+    }
+    geo.setAttribute('color', new T.BufferAttribute(colors, 3));
+    return geo;
+  }
+  function merge(parts) {
+    let total = 0;
+    for (const g of parts) total += g.attributes.position.count;
+    const out = new T.BufferGeometry();
+    for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2], ['color', 3]]) {
+      const data = new Float32Array(total * size);
+      let offset = 0;
+      for (const g of parts) { data.set(g.attributes[name].array, offset); offset += g.attributes[name].count * size; }
+      out.setAttribute(name, new T.BufferAttribute(data, size));
+    }
+    for (const g of parts) g.dispose();
+    return out;
+  }
+  const ball = new T.SphereGeometry(1, 12, 9), gold = 0xf0b94a, dark = 0x2a2320, skin = 0xf0bd96;
+  const palettes = {
+    thief: {suit: 0xd02a30, trim: 0xfff0d4, stripe: 0xffffff, shoe: 0x2f6a3c, eye: '#3d6b4e', hair: 0x6a3a1c},
+    frost: {suit: 0x3a8fe0, trim: 0xf2fbff, stripe: 0xdff3ff, shoe: 0x27508c, eye: '#2f79c2', hair: 0xe9eef2},
+    scout: {suit: 0x35a84d, trim: 0xffd76a, stripe: 0xfff3c2, shoe: 0x7a4a22, eye: '#6b4a2a', hair: 0xc2571f},
+    brute: {suit: 0x8a45c4, trim: 0xf0b94a, stripe: 0x2d1f3d, shoe: 0x2a2320, eye: '#8a2f2f', hair: 0x2d2018}
+  };
+  function face(palette, brute) {
+    const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256;
+    const c = canvas.getContext('2d');
+    c.fillStyle = '#f0bd96'; c.fillRect(0, 0, 512, 256);
+    for (const s of [-1, 1]) {
+      const blush = c.createRadialGradient(256 + s * 52, 150, 0, 256 + s * 52, 150, 20);
+      blush.addColorStop(0, 'rgba(222,96,84,.7)'); blush.addColorStop(1, 'rgba(222,96,84,0)');
+      c.fillStyle = blush; c.fillRect(256 + s * 52 - 20, 130, 40, 40);
+      c.fillStyle = '#fff8e8'; c.beginPath(); c.ellipse(256 + s * 31, 116, 14, 17, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = palette.eye; c.beginPath(); c.ellipse(256 + s * 29, 119, 9, 11, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#1c1a18'; c.beginPath(); c.ellipse(256 + s * 29, 120, 5, 6.5, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#fffbe6'; c.beginPath(); c.arc(256 + s * 29 - 3, 115, 2.4, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = '#4a2f22'; c.lineWidth = 2; c.beginPath(); c.ellipse(256 + s * 31, 116, 14, 17, 0, 0, Math.PI * 2); c.stroke();
+      // Slanted brows give every minion a guilty smirk.
+      c.strokeStyle = '#5a3520'; c.lineWidth = brute ? 8 : 5; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(256 + s * 48, brute ? 88 : 90); c.lineTo(256 + s * 16, brute ? 102 : 99); c.stroke();
+    }
+    c.fillStyle = '#7a2a2a'; c.beginPath(); c.moveTo(228, 150); c.quadraticCurveTo(258, 184, 288, 146); c.quadraticCurveTo(258, 162, 228, 150); c.fill();
+    c.fillStyle = '#fffaf0'; c.beginPath(); c.moveTo(236, 153); c.quadraticCurveTo(258, 163, 280, 151); c.lineTo(277, 157); c.quadraticCurveTo(258, 168, 240, 159); c.fill();
+    const texture = new T.CanvasTexture(canvas); texture.colorSpace = T.SRGBColorSpace; texture.anisotropy = 4;
+    return texture;
+  }
+  // The head keeps the sculpted nose and cheeks of the shelf doll at a fraction of the vertices.
+  const headGeometry = new T.SphereGeometry(1, 24, 16, -Math.PI / 2), hp = headGeometry.attributes.position;
+  for (let i = 0; i < hp.count; i++) {
+    const x = hp.getX(i), y = hp.getY(i), z = hp.getZ(i);
+    const relief = (cx, cy, wx, wy) => Math.exp(-(((x - cx) / wx) ** 2 + ((y - cy) / wy) ** 2));
+    const depth = z > 0 ? .07 * relief(0, -.09, .18, .16) + .02 * relief(.48, -.2, .29, .22) + .02 * relief(-.48, -.2, .29, .22) : 0;
+    hp.setXYZ(i, .265 * x * (1 + .13 * Math.min(0, y)), .27 * y, .225 * z + depth);
+  }
+  headGeometry.computeVertexNormals();
+  const felt = new T.MeshStandardMaterial({map: feltMap, vertexColors: true, roughness: .86});
+  // Suits glow faintly in their own colour so elves read against the dark lodge.
+  felt.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += vColor.rgb * .3;');
+  };
+  const sets = {};
+  function geometries(type) {
+    if (sets[type]) return sets[type];
+    const p = palettes[type];
+    const lathe = pts => new T.LatheGeometry(pts.map(([r, y]) => new T.Vector2(r, y)), 18);
+    const torso = merge([
+      part(lathe([[.001, .82], [.125, .83], [.205, .885], [.224, .975], [.214, 1.07], [.2, 1.15], [.208, 1.27], [.2, 1.31], [.145, 1.36], [.09, 1.39]]), p.suit, 0, 0, 0, 1, 1, .8),
+      part(new T.CylinderGeometry(.222, .222, .075, 16), dark, 0, 1.0, 0, 1, 1, .8),
+      part(new T.BoxGeometry(.1, .1, .04), gold, 0, 1.0, .175),
+      part(new T.ConeGeometry(.285, .13, 10), p.trim, 0, 1.345, 0, 1, 1, .82),
+      part(ball, gold, 0, 1.2, .168, .03, .03, .02), part(ball, gold, 0, 1.11, .176, .03, .03, .02)
+    ]);
+    const cone = lathe([[.238, .2], [.243, .255], [.22, .302], [.186, .374], [.15, .443], [.111, .51], [.079, .557], [.05, .579], [.022, .584], [.001, .567]]);
+    const cp = cone.attributes.position;
+    for (let i = 0; i < cp.count; i++) {
+      const t = (cp.getY(i) - .2) / .38;
+      cp.setX(i, cp.getX(i) - .21 * t * t); cp.setZ(i, cp.getZ(i) * .9 - .075 * t);
+    }
+    cone.computeVertexNormals();
+    const hatParts = [
+      part(cone, p.suit), part(new T.TorusGeometry(.245, .04, 6, 16), p.trim, 0, .212, 0, 1, 1, 1, Math.PI / 2),
+      part(ball, p.trim, -.21, .585, -.075, .068, .068, .068), part(ball, p.hair, 0, .165, .15, .2, .06, .08)
+    ];
+    for (const side of [-1, 1]) hatParts.push(part(new T.ConeGeometry(.055, .24, 6), skin, side * .285, .03, -.02, 1, 1, .6, 0, 0, -side * 1.05));
+    const hat = merge(hatParts);
+    const arm = merge([part(ball, p.suit, 0, -.25, 0, .07, .3, .074), part(ball, p.trim, 0, -.5, 0, .078, .045, .078), part(ball, p.trim, 0, -.6, .01, .075, .095, .068)]);
+    const leg = merge([
+      part(new T.CylinderGeometry(.075, .056, .78, 10, 6), y => Math.floor((y + 2) / .13) % 2 ? p.stripe : p.suit, 0, -.42, 0),
+      part(ball, p.shoe, 0, -.83, .06, .088, .068, .155), part(ball, p.shoe, 0, -.775, .2, .042, .042, .042), part(ball, gold, 0, -.73, .235, .03, .03, .03)
+    ]);
+    const skinMaterial = new T.MeshStandardMaterial({map: face(p, type === 'brute'), roughness: .55, emissive: 0x2a1a12});
+    return sets[type] = {torso, hat, arm, leg, skinMaterial};
+  }
+  function build(type) {
+    const g = geometries(type), root = new T.Group(), body = new T.Group();
+    root.add(body);
+    const add = (parent, geometry, material) => { const m = new T.Mesh(geometry, material); parent.add(m); return m; };
+    add(body, g.torso, felt);
+    const head = new T.Group(); head.position.set(0, 1.62, .01); body.add(head);
+    add(head, headGeometry, g.skinMaterial); add(head, g.hat, felt);
+    const arms = [], legs = [];
+    for (const side of [-1, 1]) {
+      const arm = new T.Group(); arm.position.set(side * .21, 1.3, 0); body.add(arm); add(arm, g.arm, felt); arms.push(arm);
+      const leg = new T.Group(); leg.position.set(side * .112, .91, 0); body.add(leg); add(leg, g.leg, felt); legs.push(leg);
+    }
+    const aim = new T.Group(); aim.position.set(0, 1.27, 0); body.add(aim);
+    const carry = new T.Group(); carry.position.set(0, 2.42, .05); body.add(carry);
+    return {root, body, head, arms, legs, aim, carry};
+  }
+  return {build, palettes};
+}

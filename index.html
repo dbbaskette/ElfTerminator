@@ -16,6 +16,7 @@
 <symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.5"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/></symbol>
 <symbol id="pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 12-7 12S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
 <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 2 5 14h6l-1 8 9-13h-6z"/></symbol>
+<symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.2 2.2m9.8 9.8 2.2 2.2M19.1 4.9l-2.2 2.2M7.1 16.9l-2.2 2.2"/></symbol>
 <symbol id="pause-glyph" viewBox="0 0 24 24"><path d="M8 4v16m8-16v16" stroke-width="4"/></symbol>
 </defs></svg>
 <div class="shell">
@@ -25,19 +26,28 @@
 <section class="arena" id="arena" aria-label="Krampus Protocol game">
 <div id="poster"></div><div class="shade"></div>
 <div class="framecorners" aria-hidden="true"><b></b><b></b><b></b><b></b></div>
-<div id="menu"><div class="mission-tag"><span class="stripes"></span> <label for="mission-variant">Mission 01</label><select id="mission-variant"><option value="hunt">Holiday Hunt · 75s</option><option value="blitz">Jingle Blitz · 45s</option></select></div>
+<div id="menu"><div class="mission-tag"><span class="stripes"></span> Mission 02 <i></i> The Present Heist</div>
 <h1><span>KRAMPUS</span><span>PROTOCOL</span></h1>
-<p>Pilot a Krampus robot. Hunt down the runaway shelf elf in a Christmas living room and send the stuffing flying.</p>
-<div class="actions"><button class="primary" id="start"><svg><use href="#play"/></svg>Start mission</button><button class="secondary" id="controls"><svg><use href="#keys"/></svg>Controls</button></div></div>
+<p>The shelf elves have gone rogue and they want the presents. Pilot the clockwork Krampus, defend the tree and send the stuffing flying.</p>
+<div class="modes" role="radiogroup" aria-label="Game mode"><button class="mode selected" data-mode="heist" role="radio" aria-checked="true"><strong>Heist Night</strong><small>Endless waves · Guard 8 presents · Pick upgrades</small><em>No record yet</em></button><button class="mode" data-mode="blitz" role="radio" aria-checked="false"><strong>Jingle Blitz</strong><small>90-second score attack with a repeater</small><em>No record yet</em></button></div>
+<div class="actions"><button class="primary" id="start"><svg><use href="#play"/></svg>Start mission</button><button class="secondary" id="controls"><svg><use href="#keys"/></svg>How to play</button><button class="secondary" id="settings" aria-label="Settings"><svg><use href="#gear"/></svg></button></div></div>
 <div id="gamehost"></div>
-<div id="hud" hidden><span id="sight" aria-hidden="true"><i></i></span><button id="bearing" type="button" hidden></button><span id="elf-marker" aria-hidden="true"><em id="hit-callout"></em>⌄</span><div class="hud-top"><span class="readout">TIME <b id="timer">01:15</b></span><span class="readout points">PTS <b id="points">0</b></span><span class="readout">ELF HITS <b id="score">0 / 5</b></span><button class="utility" id="pause" aria-label="Pause mission"><svg><use href="#pause-glyph"/></svg></button></div><span id="bounty"></span><span id="combo" hidden><b id="chain-label"></b><i id="chain-time"></i></span><span id="gift-marker" hidden>◆ GIFT</span><span id="key-guide"><kbd>↑↓←→</kbd> aim &nbsp; <kbd>Space</kbd> fire &nbsp; <kbd>C</kbd> center</span><div class="hud-bottom"><span id="feedback" aria-live="polite"></span><div class="loadout"><button id="dash" class="readout" aria-label="Dash (Shift)">Dash <b id="dash-state">Shift</b></button><button class="readout" id="weapon-switch" title="Cycle collected blasters (Q)"><span id="weapon-name">Peppermint</span> <b id="ammo">6 / 6</b></button></div></div><div id="stick" aria-label="Push to drive, drag sideways to turn"><b></b><small>DRIVE</small></div><button id="touch-fire" aria-label="Hold to fire, drag to aim"><svg><use href="#target"/></svg>FIRE</button></div>
-<dialog id="dialog" aria-labelledby="dialog-title"><span class="mission-tag"><span class="stripes"></span>MISSION 01</span><h2 id="dialog-title"></h2><div id="dialog-body"></div><div class="dialog-actions"></div></dialog>
+<div id="hud" hidden>
+<span id="sight" aria-hidden="true"><i></i></span><div id="markers" aria-hidden="true"></div><div id="popups" aria-hidden="true"></div>
+<div class="hud-top"><div class="scorebox"><span class="readout score">SCORE <b id="points">0</b></span><span id="combo" hidden><b id="chain-label">×2</b><small id="chain-count"></small><i id="chain-time"></i></span></div><span class="readout" id="wavebox"><span id="wave-label">WAVE 1</span> <b id="wave-count"></b></span><span class="readout" id="gifts" aria-label="Presents left under the tree"></span><button class="utility" id="pause" aria-label="Pause mission"><svg><use href="#pause-glyph"/></svg></button></div>
+<div id="boss" hidden><span>JINGLES · HEAD OF MISCHIEF</span><b><i id="boss-bar"></i></b></div>
+<div id="banner" aria-live="polite"><strong id="banner-title"></strong><span id="banner-sub"></span></div><div id="callout" aria-hidden="true"></div>
+<ul id="bounties" aria-label="Bounties"></ul><canvas id="radar" width="168" height="168" aria-hidden="true"></canvas>
+<div class="hud-bottom"><span id="feedback" aria-live="polite"></span><span id="buffs"></span><div class="loadout"><button id="dash" class="readout" aria-label="Dash">Dash <b id="dash-state">Shift</b></button><button class="readout" id="weapon-switch" title="Switch blaster (Q / E)"><span id="weapon-name">Peppermint blaster</span> <b id="ammo">8 / 8</b></button></div></div>
+<div id="stick" aria-label="Push to move and strafe"><b></b><small>MOVE</small></div><button id="touch-fire" aria-label="Hold to fire, drag to aim"><svg><use href="#target"/></svg>FIRE</button></div>
+<div id="perks" hidden><div class="perk-panel"><span class="mission-tag"><span class="stripes"></span>Wave clear</span><h2>Pick an upgrade</h2><div id="perk-cards"></div></div></div>
+<dialog id="dialog" aria-labelledby="dialog-title"><span class="mission-tag"><span class="stripes"></span><span id="dialog-tag">Krampus Protocol</span></span><h2 id="dialog-title"></h2><div id="dialog-body"></div><div class="dialog-actions"></div></dialog>
 </section>
 <section class="intel" aria-label="Mission details"><div class="intel-heading"><span class="signal"><b></b><b></b><b></b></span> Mission intel</div>
-<div class="detail-grid"><div class="detail"><span class="detail-icon"><svg><use href="#pin"/></svg></span><div><small>LOCATION</small><strong>Christmas living room</strong></div></div><div class="detail"><span class="detail-icon"><svg><use href="#target"/></svg></span><div><small>TARGET</small><strong>Runaway shelf elf</strong></div></div><div class="detail"><span class="detail-icon"><svg><use href="#bolt"/></svg></span><div><small>LOADOUT</small><strong id="intel-weapon">Peppermint blaster</strong></div></div></div>
+<div class="detail-grid"><div class="detail"><span class="detail-icon"><svg><use href="#pin"/></svg></span><div><small>LOCATION</small><strong>Christmas living room</strong></div></div><div class="detail"><span class="detail-icon"><svg><use href="#target"/></svg></span><div><small>MISSION</small><strong id="intel-mode">Heist Night</strong></div></div><div class="detail"><span class="detail-icon"><svg><use href="#bolt"/></svg></span><div><small>LIFETIME TAGS</small><strong id="intel-tags">0 elves</strong></div></div></div>
 </section></main>
-<footer><span><b class="status-dot"></b><span id="system-status">System ready</span></span><span>Frostbyte Arcade <i>/</i> v1.0</span></footer>
+<footer><span><b class="status-dot"></b><span id="system-status">System ready</span></span><span>Frostbyte Arcade <i>/</i> v2.0</span></footer>
 </div>
 <audio id="score-music" src="assets/midnight-carol.mp3" loop preload="auto"></audio>
-<script src="audio.js"></script><script src="vendor/three.min.js"></script><script src="assets/material-atlas.js"></script><script src="assets/lodge-rug.js"></script><script src="surfaces.js"></script><script src="doll.js"></script><script src="family-dog.js"></script><script src="world.js"></script><script src="snowball-duel.js"></script><script src="touch-controls.js"></script><script src="game.js"></script>
+<script src="rules.js"></script><script src="nav.js"></script><script src="audio.js"></script><script src="vendor/three.min.js"></script><script src="assets/material-atlas.js"></script><script src="assets/lodge-rug.js"></script><script src="surfaces.js"></script><script src="doll.js"></script><script src="family-dog.js"></script><script src="post.js"></script><script src="fx.js"></script><script src="world.js"></script><script src="snowballs.js"></script><script src="elves.js"></script><script src="touch-controls.js"></script><script src="game.js"></script>
 </body></html>

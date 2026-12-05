@@ -18,7 +18,7 @@ test('driving, aiming, and releasing two independent fingers',()=>{
   pad.onpointerdown(event(1,55,17,pad));
   trigger.onpointerdown(event(2,325,725,trigger));
   trigger.onpointermove(event(2,357,704,trigger));
-  assert.ok(input.drive>.9);assert.equal(Math.abs(input.turn),0);assert.equal(input.firing,true);
+  assert.ok(input.drive>.9);assert.equal(Math.abs(input.strafe),0);assert.equal(input.firing,true);
   assert.equal(shots.length,1);assert.ok(turns[0][0]>0&&turns[0][1]>0);
   host.onpointercancel(event(1,0,0,host,'pointercancel'));
   assert.equal(input.firing,true);
@@ -38,6 +38,12 @@ test('scene taps fire once, drags and cancelled taps never fire',()=>{
 test('pause or replay clears both thumbs and ignores their late releases',()=>{
   const {pad,trigger,input,event,shots}=setup();
   pad.onpointerdown(event(1,80,28,pad));trigger.onpointerdown(event(2,300,700,trigger));
-  input.reset();assert.equal(input.drive,0);assert.equal(input.turn,0);assert.equal(input.firing,false);
+  input.reset();assert.equal(input.drive,0);assert.equal(input.strafe,0);assert.equal(input.firing,false);
   trigger.onpointerup(event(2,300,700,trigger,'pointerup'));assert.equal(shots.length,1);
+});
+test('pushing the pad sideways strafes without turning the view',()=>{
+  const {pad,turns,input,event}=setup();
+  pad.onpointerdown(event(1,100,54,pad));
+  assert.ok(input.strafe>.9);assert.equal(Math.abs(input.drive),0);assert.equal(turns.length,0);
+  pad.onpointermove(event(1,8,54,pad,'pointermove'));assert.ok(input.strafe<-.9);
 });
