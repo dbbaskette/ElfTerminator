@@ -115,3 +115,34 @@ test('the leaderboard keeps the best five and reports where a run landed', () =>
   assert.equal(R.recordScore(list, {score: 50}).place, -1);
   assert.equal(R.recordScore(null, {score: 5}).place, 0);
 });
+
+test('wave twists skip the early and boss waves and never repeat back to back', () => {
+  const rand = R.mulberry(11);
+  for (const n of [1, 2, 5, 10, 15]) for (let i = 0; i < 20; i++) assert.equal(R.pickMutator(n, rand, ''), null);
+  const seen = new Set();
+  let last = '', overtime = 0, campaign = 0;
+  for (let i = 0; i < 400; i++) {
+    const early = R.pickMutator(7, rand, last);
+    if (early) { assert.notEqual(early.id, last); seen.add(early.id); last = early.id; campaign++; }
+    const late = R.pickMutator(12, rand, last);
+    if (late) { assert.notEqual(late.id, last); last = late.id; overtime++; }
+  }
+  assert.equal(seen.size, R.MUTATORS.length);
+  assert.ok(overtime > campaign, 'overtime rolls twists more often');
+  for (const twist of R.MUTATORS) assert.ok(twist.id && twist.name && twist.text);
+});
+
+test('difficulty levels bracket classic on every dial', () => {
+  const {cozy, classic, naughty} = R.DIFFICULTY;
+  assert.deepEqual([classic.speed, classic.grab, classic.interval, classic.score], [1, 1, 1, 1]);
+  assert.ok(cozy.speed < 1 && naughty.speed > 1);
+  assert.ok(cozy.grab > 1 && naughty.grab < 1);
+  assert.ok(cozy.interval > 1 && naughty.interval < 1);
+  assert.ok(cozy.score < 1 && naughty.score > 1);
+});
+
+test('the golden elf is a bonus target that never appears in a wave queue', () => {
+  assert.equal(R.ELF_TYPES.gold.bonus, true);
+  assert.ok(R.ELF_TYPES.gold.score > R.ELF_TYPES.brute.score);
+  for (let n = 1; n <= 20; n++) assert.ok(!R.waveQueue(R.waveSpec(n), R.mulberry(n)).includes('gold'));
+});

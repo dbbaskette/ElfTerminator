@@ -17,7 +17,7 @@ window.createWorld = function (host) {
   host.appendChild(renderer.domElement);
   const camera = new T.PerspectiveCamera(58,1,.08,100);
   const cube = new T.BoxGeometry(), sphere = new T.SphereGeometry(1,16,12);
-  const materials = new Map();
+  const materials = new Map(), lampLights = [], lampShades = [];
   function material(color,metal=0,glow=0) {
     const key=[color,metal,glow].join('/');
     if(!materials.has(key)) materials.set(key,new T.MeshStandardMaterial({color,metalness:metal,roughness:metal?.42:.8,emissive:glow?color:0,emissiveIntensity:glow}));
@@ -289,9 +289,9 @@ window.createWorld = function (host) {
   for(const [x,z] of [[11.8,-5.1],[-12.3,6.1]]){
     const g=group(scene,x,0,z);
     cyl(g,0,.12,0,.48,.62,.24,brass,24,.45);cyl(g,0,1.83,0,.065,.08,3.48,brass,16,.55);
-    const shade=cyl(g,0,3.64,0,.49,.85,.96,cream,24);shade.material=new T.MeshStandardMaterial({map:surface('felt',cream).map,color:0xffdfa2,emissive:0xffba63,emissiveIntensity:.42});
+    const shade=cyl(g,0,3.64,0,.49,.85,.96,cream,24);shade.material=new T.MeshStandardMaterial({map:surface('felt',cream).map,color:0xffdfa2,emissive:0xffba63,emissiveIntensity:.42});lampShades.push(shade.material);
     cyl(g,0,3.17,0,.85,.85,.045,brass,32,.45);ball(g,0,4.18,0,.10,.11,.1,brass,.4);
-    const light=new T.PointLight(0xffca83,29,10);light.position.set(x,3.05,z);scene.add(light);obstacle(x,z,1,1,3.9)
+    const light=new T.PointLight(0xffca83,29,10);light.position.set(x,3.05,z);scene.add(light);lampLights.push(light);obstacle(x,z,1,1,3.9)
   }
   // Round a shared subdivided block while retaining broad upholstered faces.
   const padding = new T.BoxGeometry(1,1,1,12,12,12);
@@ -337,7 +337,7 @@ window.createWorld = function (host) {
   mesh(table,new T.TorusGeometry(.145,.048,8,18),material(cream),1.13,1.94,0);
   obstacle(-8.3,4.85,4.05,2.24,1.68);
 
-  scene.add(new T.HemisphereLight(0xb1c4d9,0x76523d,.61));
+  const skyLight=new T.HemisphereLight(0xb1c4d9,0x76523d,.61);scene.add(skyLight);
   const key=new T.DirectionalLight(0xffc48e,1.36);key.position.set(-7,14,4);key.castShadow=true;key.shadow.mapSize.set(1024,1024);
   Object.assign(key.shadow.camera,{left:-19,right:19,top:17,bottom:-17,far:40});key.shadow.normalBias=.028;scene.add(key);
   const moon=new T.DirectionalLight(0x9ac6ef,1.47);moon.position.set(5,6,-5);scene.add(moon);
@@ -526,7 +526,14 @@ window.createWorld = function (host) {
     resize()
   }
   const observer=new ResizeObserver(resize);observer.observe(host);
-  let lastTime=0,trainAngle=0,trainBoost=0;
+  let lastTime=0,trainAngle=0,trainBoost=0,dark=0,fireDim=1;
+  // Lights Out: the lamps die and the room is left to the fire, the moon and the fairy lights.
+  function setDark(amount){
+    if(Math.abs(amount-dark)<.002)return;dark=amount;
+    skyLight.intensity=.61-.55*dark;key.intensity=1.36-1.31*dark;moon.intensity=1.47-1.05*dark;heroLight.intensity=7+6*dark;fireDim=1-.45*dark;post.uniforms.exposure.value=1.12-.2*dark;
+    for(const light of lampLights)light.intensity=29*(1-.94*dark);
+    for(const shade of lampShades)shade.emissiveIntensity=.42*(1-.9*dark)
+  }
   const trainHead=V();
   function tootTrain(){trainBoost=3.2}
   function render(t,look={}){
@@ -535,7 +542,7 @@ window.createWorld = function (host) {
     flurry.uniforms.time.value=t;flurry.uniforms.pixelScale.value=renderer.domElement.height||400;
     moteMaterial.uniforms.time.value=t;moteMaterial.uniforms.scale.value=renderer.domElement.height||400;
     north.visible=camera.position.z>-bounds.z+.1;south.visible=camera.position.z<bounds.z-.1;west.visible=camera.position.x>-bounds.x+.1;east.visible=camera.position.x<bounds.x-.1;
-    flame.forEach((f,i)=>f.scale.y=.91+.17*Math.sin(t*6.5+i*2.5));fireLight.intensity=24+2.5*Math.sin(t*7)+1.6*Math.sin(t*11.6);
+    flame.forEach((f,i)=>f.scale.y=.91+.17*Math.sin(t*6.5+i*2.5));fireLight.intensity=(24+2.5*Math.sin(t*7)+1.6*Math.sin(t*11.6))*fireDim;
     for(const {base,display} of pickups)if(base.visible){display.rotation.y=t*1.15;display.position.y=.49+.085*Math.sin(t*2.6)}
     contact.position.set(robot.position.x,.043,robot.position.z);contact.rotation.z=robot.rotation.y;
     heroLight.position.set(robot.position.x-Math.sin(robot.rotation.y)*.9,2.5,robot.position.z-Math.cos(robot.rotation.y)*.9);
@@ -588,7 +595,7 @@ window.createWorld = function (host) {
   const fireballGlow=new T.SpriteMaterial({map:glow,color:0xff6924,blending:T.AdditiveBlending,transparent:true,depthWrite:false});
   const kit={T,V,group,mesh,box,ball,cyl,rod,material,texture,surface};
   setQuality(coarse?'medium':'high');
-  return {kit,post,glow,fireballGlow,treeShow,dog,scene,camera,renderer,robot,elf,hunter,quarry,obstacles,bounds,mantel,steps,pickups,presents,exits,perches,trainHead,tootTrain,render,resize,setQuality,showFrost,flashMuzzle,get quality(){return quality},hearth:V(.6,1,-10)}
+  return {kit,post,glow,fireballGlow,treeShow,dog,scene,camera,renderer,robot,elf,hunter,quarry,obstacles,bounds,mantel,steps,pickups,presents,exits,perches,trainHead,tootTrain,setDark,render,resize,setQuality,showFrost,flashMuzzle,get quality(){return quality},hearth:V(.6,1,-10)}
 };
 
 // The tree keeps its movement obstacle. Shots use the narrower outline of its branches.

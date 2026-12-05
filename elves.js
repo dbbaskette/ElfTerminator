@@ -65,7 +65,7 @@ function createElfSquad(T, world, nav, presents, snowballs, fx, audio, hooks) {
   'use strict';
   const R = KrampusRules, V = (x, y, z) => new T.Vector3(x, y, z);
   const kit = createElfMinionKit(T, world.kit.surface('felt', 0xffffff, 2, 2).map);
-  const POOL = {thief: 9, scout: 7, frost: 5, brute: 4}, CAP = 28;
+  const POOL = {thief: 9, scout: 7, frost: 5, brute: 4, gold: 3}, CAP = 30;
   const rand = Math.random, turn = (a, b, alpha) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * Math.min(1, alpha);
   const pool = [], active = [];
   for (const type in POOL) for (let i = 0; i < POOL[type]; i++) {
@@ -118,12 +118,12 @@ function createElfSquad(T, world, nav, presents, snowballs, fx, audio, hooks) {
     if (!e) return null;
     Object.assign(e, {alive: true, state: 'enter', t: 0, exit, hp: e.def.hp, speed: e.def.speed * speed, x: exit.inside.x, z: exit.inside.z, y: 0, ground: 0,
       yaw: Math.atan2(exit.nav.x - exit.inside.x, exit.nav.z - exit.inside.z), vx: 0, vz: 0, present: null, carrying: null, perch: null, path: [], pi: 0,
-      frozen: 0, stun: 0, seed: rand() * 9, air: false, hop: 0, hopCool: 1 + rand() * 2, cool: 1.2 + rand() * 1.5, windup: 0, throws: 0, flinch: 0, startle: 0, stuck: 0, wedged: 0, grow: 0, roam: 0});
+      frozen: 0, stun: 0, seed: rand() * 9, air: false, hop: 0, hopCool: 1 + rand() * 2, cool: 1.2 + rand() * 1.5, windup: 0, throws: 0, flinch: 0, startle: 0, stuck: 0, wedged: 0, grow: 0, roam: 0, life: 0, sparkle: 0});
     e.root.visible = true; e.root.rotation.set(0, e.yaw, 0); e.model.body.rotation.set(0, 0, 0);
     active.push(e);
     exit.openUntil = hooks.time() + 1.3;
     if (exit.kind === 'chimney') { fx.soot(exit.inside, 12); audio.cue('chimney', exit.inside); } else audio.cue('door', exit.inside);
-    if (rand() < .6) audio.cue('giggle', exit.inside);
+    if (type === 'gold') audio.cue('gold', exit.inside); else if (rand() < .6) audio.cue('giggle', exit.inside);
     return e;
   }
   function spawnBoss(hp, speed) {
@@ -147,6 +147,19 @@ function createElfSquad(T, world, nav, presents, snowballs, fx, audio, hooks) {
   }
 
   function decide(e, ctx) {
+    if (e.type === 'gold') {
+      // A lap of honour: run to a far corner a few times, then leave by the farthest door.
+      if (e.life > 8.5) {
+        let far = world.exits[0], distance = -1;
+        for (const exit of world.exits) { const d = Math.hypot(exit.nav.x - ctx.player.x, exit.nav.z - ctx.player.z); if (d > distance) { distance = d; far = exit; } }
+        e.exit = far; e.state = 'escape'; pathTo(e, far.nav.x, far.nav.z);
+        return;
+      }
+      let spot = nav.randomFree(rand);
+      for (let tries = 0; tries < 8 && (Math.hypot(spot.x - e.x, spot.z - e.z) < 8 || Math.hypot(spot.x - ctx.player.x, spot.z - ctx.player.z) < 5); tries++) spot = nav.randomFree(rand);
+      e.state = 'roam'; e.roam = 6; pathTo(e, spot.x, spot.z);
+      return;
+    }
     if (e.type === 'frost') {
       const free = world.perches.filter(p => !p.holder && !(boss.alive && p.spot.y > 3));
       if (free.length) {
@@ -227,11 +240,12 @@ function createElfSquad(T, world, nav, presents, snowballs, fx, audio, hooks) {
     const toPlayer = Math.hypot(ctx.player.x - e.x, ctx.player.z - e.z);
     const panic = toPlayer < 3.6 || e.startle > 0 ? 1.22 : 1;
     let speed = e.speed * panic * (e.flinch > 0 ? .3 : 1);
-    e.air = false;
+    e.air = false; e.life += dt;
+    if (e.type === 'gold' && (e.sparkle -= dt) <= 0) { e.sparkle = .05; fx.trail(e.center, 0xffd94a, .16, .5); }
     // Scouts bound along; a hop makes them an air-shot target.
-    if (e.def.hops && (e.state === 'seek' || e.state === 'flee' || e.state === 'roam')) {
+    if ((e.def.hops || ctx.bouncy) && (e.state === 'seek' || e.state === 'flee' || e.state === 'roam' || e.state === 'escape')) {
       e.hopCool -= dt;
-      if (e.hop <= 0 && e.hopCool <= 0) { e.hop = .5; e.hopCool = 1.3 + rand() * 1.4; }
+      if (e.hop <= 0 && e.hopCool <= 0) { e.hop = .5; e.hopCool = ctx.bouncy ? .35 + rand() * .5 : 1.3 + rand() * 1.4; }
     }
     if (e.hop > 0) { e.hop = Math.max(0, e.hop - dt); e.y = e.ground + Math.sin(Math.PI * (1 - e.hop / .5)) * .85; e.air = e.hop > .06; } else if (e.state !== 'enter' && e.state !== 'leave' && e.state !== 'vault') e.y = e.ground;
     switch (e.state) {
@@ -273,6 +287,10 @@ function createElfSquad(T, world, nav, presents, snowballs, fx, audio, hooks) {
       case 'flee': {
         if (!e.carrying) { decide(e, ctx); break; }
         if (advance(e, dt, speed * e.def.carry * ctx.carry)) { e.state = 'leave'; e.t = 0; e.exit.openUntil = hooks.time() + 1; }
+        break;
+      }
+      case 'escape': {
+        if (advance(e, dt, speed)) { e.state = 'leave'; e.t = 0; e.exit.openUntil = hooks.time() + 1; hooks.onGoldEscaped(e); }
         break;
       }
       case 'leave': {
@@ -406,7 +424,7 @@ function createElfSquad(T, world, nav, presents, snowballs, fx, audio, hooks) {
       const squash = e.flinch > 0 ? 1 - .25 * Math.sin(e.flinch / .25 * Math.PI) : 1;
       root.rotation.set(0, e.yaw, 0); root.scale.set(s / Math.sqrt(squash), s * squash, s / Math.sqrt(squash));
     }
-    const moving = (e.state === 'seek' || e.state === 'flee' || e.state === 'roam' || e.state === 'toPerch') && e.frozen <= 0 && e.stun <= 0;
+    const moving = (e.state === 'seek' || e.state === 'flee' || e.state === 'roam' || e.state === 'toPerch' || e.state === 'escape') && e.frozen <= 0 && e.stun <= 0;
     if (e.frozen > 0) return;
     const stride = moving ? Math.sin(e.t * (9 + e.speed * 1.6) + e.seed) : 0, carrying = !!e.carrying;
     m.legs[0].rotation.x = stride * .95; m.legs[1].rotation.x = -stride * .95;
@@ -514,10 +532,19 @@ function createElfSquad(T, world, nav, presents, snowballs, fx, audio, hooks) {
   function startle(e) {
     if (e.isBoss || e.startle > 0 || e.state === 'pop') return;
     e.startle = 1.4;
-    if (e.hop <= 0 && (e.state === 'seek' || e.state === 'flee' || e.state === 'roam')) { e.hop = .5; e.hopCool = 1.5; }
+    if (e.hop <= 0 && (e.state === 'seek' || e.state === 'flee' || e.state === 'roam' || e.state === 'escape')) { e.hop = .5; e.hopCool = 1.5; }
     if (Math.random() < .5) audio.cue('giggle', e.center);
   }
-  return {active, boss, spawn, spawnBoss, step, damage, freeze, stunAll, startle, reset, release,
+  // Where an elf's middle will be after `flight` seconds, including the rest of a hop in progress.
+  function aimPoint(e, flight, out) {
+    out.set(e.center.x + e.vx * flight, e.center.y, e.center.z + e.vz * flight);
+    if (!e.isBoss && e.hop > 0 && e.frozen <= 0 && e.stun <= 0) {
+      const later = Math.max(0, e.hop - flight);
+      out.y = e.ground + (later > 0 ? Math.sin(Math.PI * (1 - later / .5)) * .85 : 0) + 1.27 * e.scale;
+    }
+    return out;
+  }
+  return {active, boss, spawn, spawnBoss, step, damage, freeze, stunAll, startle, reset, release, glow: kit.glow, aimPoint,
     targetable: e => e.alive && e.state !== 'pop',
     get count() { return active.length; }};
 }

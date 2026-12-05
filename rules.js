@@ -7,7 +7,31 @@
     scout: {label: 'Scout', hp: 1, speed: 3.55, carry: .86, score: 150, scale: .52, zig: .55, grab: .6, hops: true},
     frost: {label: 'Snowballer', hp: 1, speed: 2.8, carry: .8, score: 125, scale: .6, zig: .2, grab: 1},
     brute: {label: 'Foreman', hp: 3, speed: 2.0, carry: 1, score: 300, scale: .84, zig: 0, grab: .75},
-    boss: {label: 'Jingles', hp: 20, speed: 3.0, carry: 1, score: 2500, scale: 1.05, zig: 0, grab: 0}
+    boss: {label: 'Jingles', hp: 20, speed: 3.0, carry: 1, score: 2500, scale: 1.05, zig: 0, grab: 0},
+    // The golden elf steals nothing. It dashes through for a few seconds and pays out if you catch it.
+    gold: {label: 'Golden elf', hp: 1, speed: 3.9, carry: 1, score: 500, scale: .58, zig: .5, grab: 0, bonus: true}
+  };
+
+  // Twists that can land on a wave to keep runs from playing the same way twice.
+  const MUTATORS = [
+    {id: 'lightsout', name: 'Lights Out', text: 'The lamps are out. Follow the glowing suits'},
+    {id: 'sugar', name: 'Sugar Rush', text: 'Faster elves, and every tag is worth half again'},
+    {id: 'conga', name: 'Conga Line', text: 'They are all piling in through one door'},
+    {id: 'bouncy', name: 'Trampoline Night', text: 'Every elf is bouncing. Air shots all round'},
+    {id: 'goldrush', name: 'Gold Rush', text: 'Three golden elves are on the loose'}
+  ];
+  function pickMutator(n, rand, last) {
+    if (n < 3 || n % 5 === 0) return null;
+    const roll = rand(), pick = rand();
+    if (roll > (n > 10 ? .8 : .45)) return null;
+    const pool = MUTATORS.filter(m => m.id !== last);
+    return pool[Math.floor(pick * pool.length)];
+  }
+
+  const DIFFICULTY = {
+    cozy: {label: 'Cozy', text: 'Slower elves and more time to react', speed: .86, grab: 1.3, interval: 1.2, score: .75},
+    classic: {label: 'Classic', text: 'The way the elves intended', speed: 1, grab: 1, interval: 1, score: 1},
+    naughty: {label: 'Naughty', text: 'Faster elves that are worth more', speed: 1.12, grab: .85, interval: .88, score: 1.3}
   };
 
   const WAVE_NAMES = ['Sticky Fingers', 'Snowball Squad', 'Fleet Feet', 'Foreman on Deck', 'Jingles Returns',
@@ -139,7 +163,9 @@
     {id: 'butt', text: 'Headbutt 3 elves with a dash', stat: 'headbutts', goal: 3},
     {id: 'long', text: 'Land 4 long shots', stat: 'longShots', goal: 4},
     {id: 'shatter', text: 'Shatter 3 frozen elves', stat: 'shatters', goal: 3},
-    {id: 'saves', text: 'Stop 6 thieves mid-getaway', stat: 'saves', goal: 6}
+    {id: 'saves', text: 'Stop 6 thieves mid-getaway', stat: 'saves', goal: 6},
+    {id: 'gold', text: 'Catch a golden elf', stat: 'golds', goal: 1},
+    {id: 'clutch', text: 'Make 2 clutch saves at the exit', stat: 'clutches', goal: 2}
   ];
 
   function pickBounties(rand, count = 3) {
@@ -149,7 +175,7 @@
   }
 
   const RANKS = {
-    heist: [[0, 'Lump of Coal'], [5000, 'Stocking Stuffer'], [20000, 'Tinsel Trooper'], [50000, 'Silver Bell'], [120000, 'Gold Star'], [300000, 'Krampus Legend']],
+    heist: [[0, 'Lump of Coal'], [8000, 'Stocking Stuffer'], [30000, 'Tinsel Trooper'], [80000, 'Silver Bell'], [200000, 'Gold Star'], [500000, 'Krampus Legend']],
     blitz: [[0, 'Lump of Coal'], [4000, 'Stocking Stuffer'], [12000, 'Tinsel Trooper'], [30000, 'Silver Bell'], [60000, 'Gold Star'], [100000, 'Krampus Legend']]
   };
 
@@ -169,6 +195,6 @@
     return {list: next.slice(0, keep), place: place < keep ? place : -1};
   }
 
-  root.KrampusRules = {ELF_TYPES, PERKS, PERK_BY_ID, BOUNTIES, RANKS, mulberry, waveSpec, waveQueue, blitzSpawn,
+  root.KrampusRules = {ELF_TYPES, MUTATORS, DIFFICULTY, PERKS, PERK_BY_ID, BOUNTIES, RANKS, mulberry, pickMutator, waveSpec, waveQueue, blitzSpawn,
     comboMultiplier, baseStats, applyPerk, offerPerks, pickBounties, rankFor, recordScore};
 })(typeof window !== 'undefined' ? window : globalThis);
