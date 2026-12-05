@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101315"><title>Krampus Protocol · Frostbyte Arcade</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg class="defs" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="chip" viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M5 3h4v4h4v4h6V7h4V3h4v8h-4v4h5v10h-4v4h-4v-4h-8v4H8v-4H4V15h5v-4H5z"/><path stroke="#ed4941" stroke-width="3" d="m9 18 5 2m9-2-5 2"/></symbol>
+<symbol id="volume" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/></symbol>
+<symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6"/></symbol>
+<symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="m6 3 15 9-15 9z"/></symbol>
+<symbol id="keys" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M5 9h1m2 0h1m2 0h1m2 0h1m2 0h1M5 12h1m2 0h1m2 0h1m2 0h1m2 0h1M8 15h8"/></symbol>
+<symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.5"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/></symbol>
+<symbol id="pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 12-7 12S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+<symbol id="bolt" viewBox="0 0 24 24"><path d="M14 2 5 14h6l-1 8 9-13h-6z"/></symbol>
+<symbol id="pause-glyph" viewBox="0 0 24 24"><path d="M8 4v16m8-16v16" stroke-width="4"/></symbol>
+</defs></svg>
+<div class="shell">
+<header><a class="brand" href="./" aria-label="Frostbyte Arcade home"><span class="brandmark"><svg><use href="#chip"/></svg></span><strong>FROSTBYTE<span> ARCADE</span></strong></a>
+<div class="utilities"><button id="sound" class="utility" aria-label="Toggle sound" aria-pressed="true"><svg><use id="sound-icon" href="#volume"/></svg><span id="sound-label">Sound on</span></button><i></i><button class="utility" id="fullscreen" aria-label="Toggle fullscreen" title="Fullscreen"><svg><use href="#expand"/></svg></button></div></header>
+<main>
+<section class="arena" id="arena" aria-label="Krampus Protocol game">
+<div id="poster"></div><div class="shade"></div>
+<div class="framecorners" aria-hidden="true"><b></b><b></b><b></b><b></b></div>
+<div id="menu"><div class="mission-tag"><span class="stripes"></span> MISSION 01 <i></i> HOLIDAY HUNT</div>
+<h1><span>KRAMPUS</span><span>PROTOCOL</span></h1>
+<p>Pilot a Krampus robot. Hunt down the runaway shelf elf in a Christmas living room and send the stuffing flying.</p>
+<div class="actions"><button class="primary" id="start"><svg><use href="#play"/></svg>Start mission</button><button class="secondary" id="controls"><svg><use href="#keys"/></svg>Controls</button></div></div>
+<div id="gamehost"></div>
+<div id="hud" hidden><span id="sight" aria-hidden="true"></span><span id="bearing" hidden aria-hidden="true"></span><span id="elf-marker" aria-hidden="true"><em id="hit-callout"></em>⌄</span><div class="hud-top"><span class="readout">TIME <b id="timer">01:15</b></span><span class="readout points">PTS <b id="points">0</b></span><span class="readout">ELF HITS <b id="score">0 / 5</b></span><button class="utility" id="pause" aria-label="Pause mission"><svg><use href="#pause-glyph"/></svg></button></div><span id="bounty"></span><span id="key-guide"><kbd>↑↓←→</kbd> aim &nbsp; <kbd>Space</kbd> fire &nbsp; <kbd>C</kbd> center</span><div class="hud-bottom"><span id="feedback" aria-live="polite"></span><div class="loadout"><button id="dash" class="readout" aria-label="Dash (Shift)">Dash <b id="dash-state">Shift</b></button><button class="readout" id="weapon-switch" title="Cycle collected blasters (Q)"><span id="weapon-name">Peppermint</span> <b id="ammo">6 / 6</b></button></div></div><div id="stick" aria-label="Push to drive, drag sideways to turn"><b></b></div><button id="touch-reload" aria-label="Reload blaster">R</button></div>
+<dialog id="dialog" aria-labelledby="dialog-title"><span class="mission-tag"><span class="stripes"></span>MISSION 01</span><h2 id="dialog-title"></h2><div id="dialog-body"></div><div class="dialog-actions"></div></dialog>
+</section>
+<section class="intel" aria-label="Mission details"><div class="intel-heading"><span class="signal"><b></b><b></b><b></b></span> Mission intel</div>
+<div class="detail-grid"><div class="detail"><span class="detail-icon"><svg><use href="#pin"/></svg></span><div><small>LOCATION</small><strong>Christmas living room</strong></div></div><div class="detail"><span class="detail-icon"><svg><use href="#target"/></svg></span><div><small>TARGET</small><strong>Runaway shelf elf</strong></div></div><div class="detail"><span class="detail-icon"><svg><use href="#bolt"/></svg></span><div><small>LOADOUT</small><strong id="intel-weapon">Peppermint blaster</strong></div></div></div>
+</section></main>
+<footer><span><b class="status-dot"></b><span id="system-status">System ready</span></span><span>Frostbyte Arcade <i>/</i> v1.0</span></footer>
+</div>
+<audio id="score-music" src="assets/midnight-carol.mp3" loop preload="auto"></audio>
+<script src="audio.js"></script><script src="vendor/three.min.js"></script><script src="assets/material-atlas.js"></script><script src="assets/lodge-rug.js"></script><script src="surfaces.js"></script><script src="doll.js"></script><script src="world.js"></script><script src="snowball-duel.js"></script><script src="game.js"></script>
+</body></html>
