@@ -17,11 +17,76 @@ window.createWorld = function (host) {
   host.appendChild(renderer.domElement);
   const camera = new T.PerspectiveCamera(58,1,.08,100);
   const cube = new T.BoxGeometry(), sphere = new T.SphereGeometry(1,16,12);
-  const materials = new Map();
+  const materials = new Map(), lampLights = [], lampShades = [];
   function material(color,metal=0,glow=0) {
     const key=[color,metal,glow].join('/');
-    if(!materials.has(key)) materials.set(key,new T.MeshStandardMaterial({color,metalness:metal,roughness:metal?.42:.8,emissive:glow?color:0,emissiveIntensity:glow}));
+    if(!materials.has(key)){
+      const mat=new T.MeshStandardMaterial({color,metalness:metal,roughness:metal?.42:.8,emissive:glow?color:0,emissiveIntensity:glow});
+      mat.userData.plain=!glow;materials.set(key,mat)
+    }
     return materials.get(key);
+  }
+  // Welds meshes under a node into shared chunks: one draw call per finish instead of one per bolt. Plain colours and
+  // room swatches move their tint (and tiling) into the vertices; anything else merges with meshes of the same material.
+  // Whatever is in `stops` keeps its own transform (limbs, doors, spinning displays).
+  const finishes=new Map();let scuffs=null;
+  function weld(root,stops){
+    root.updateWorldMatrix(true,true);
+    const inverse=root.matrixWorld.clone().invert(),buckets=new Map(),relative=new T.Matrix4(),normalMatrix=new T.Matrix3(),v=new T.Vector3();
+    const visit=o=>{
+      if(o!==root&&stops&&stops.has(o))return;
+      const m=o.material;
+      if(o.isMesh&&!o.isInstancedMesh&&o.visible&&!o.children.length&&!Array.isArray(m)&&o.geometry.attributes.normal){
+        const finish=m.userData.surface?'swatch:'+m.userData.surface.name:m.userData.plain?(m.metalness===0?'matte':m.metalness<=.29?'sheen':'metal'):m.uuid;
+        const key=[finish,o.castShadow?1:0,o.receiveShadow?1:0].join('/');
+        if(!buckets.has(key))buckets.set(key,[]);buckets.get(key).push(o);return
+      }
+      o.children.slice().forEach(visit)
+    };
+    visit(root);
+    for(const [key,parts] of buckets){
+      if(parts.length<2)continue;
+      let count=0,indexCount=0;
+      for(const o of parts){const g=o.geometry;count+=g.attributes.position.count;indexCount+=g.index?g.index.count:g.attributes.position.count}
+      const position=new Float32Array(count*3),normal=new Float32Array(count*3),uv=new Float32Array(count*2),color=new Float32Array(count*3);
+      const index=count>65535?new Uint32Array(indexCount):new Uint16Array(indexCount);
+      let at=0,ia=0;
+      for(const o of parts){
+        const g=o.geometry,p=g.attributes.position,n=g.attributes.normal,t=g.attributes.uv,c=o.material.color,tile=o.material.userData.surface||{u:1,v:1};
+        relative.multiplyMatrices(inverse,o.matrixWorld);normalMatrix.getNormalMatrix(relative);
+        const flip=relative.determinant()<0;
+        for(let i=0;i<p.count;i++){
+          const k=at+i;
+          v.fromBufferAttribute(p,i).applyMatrix4(relative);position[k*3]=v.x;position[k*3+1]=v.y;position[k*3+2]=v.z;
+          v.fromBufferAttribute(n,i).applyMatrix3(normalMatrix).normalize();normal[k*3]=v.x;normal[k*3+1]=v.y;normal[k*3+2]=v.z;
+          if(t){uv[k*2]=t.getX(i)*tile.u;uv[k*2+1]=t.getY(i)*tile.v}
+          if(c){color[k*3]=c.r;color[k*3+1]=c.g;color[k*3+2]=c.b}
+        }
+        const corners=g.index?g.index.count:p.count;
+        for(let i=0;i<corners;i+=3){
+          const a=g.index?g.index.getX(i):i,b=g.index?g.index.getX(i+1):i+1,d=g.index?g.index.getX(i+2):i+2;
+          index[ia++]=at+a;index[ia++]=at+(flip?d:b);index[ia++]=at+(flip?b:d)
+        }
+        at+=p.count
+      }
+      const merged=new T.BufferGeometry();
+      merged.setAttribute('position',new T.BufferAttribute(position,3));merged.setAttribute('normal',new T.BufferAttribute(normal,3));
+      merged.setAttribute('uv',new T.BufferAttribute(uv,2));merged.setIndex(new T.BufferAttribute(index,1));
+      const first=parts[0],source=first.material,finish=key.split('/')[0];
+      let mat=source;
+      if(source.userData.surface||source.userData.plain){
+        merged.setAttribute('color',new T.BufferAttribute(color,3));
+        if(!finishes.has(finish)){
+          const made=source.userData.surface?surface(source.userData.surface.name,0xffffff,1,1).clone()
+            :new T.MeshStandardMaterial(finish==='matte'?{roughness:.8}:finish==='sheen'?{metalness:.2,roughness:.42}:{metalness:.5,roughness:.42,roughnessMap:scuffs,bumpMap:scuffs,bumpScale:.008});
+          made.vertexColors=true;made.userData={};finishes.set(finish,made)
+        }
+        mat=finishes.get(finish)
+      }
+      const chunk=new T.Mesh(merged,mat);chunk.castShadow=first.castShadow;chunk.receiveShadow=first.receiveShadow;
+      for(const o of parts)o.removeFromParent();
+      root.add(chunk)
+    }
   }
   function group(parent,x=0,y=0,z=0) {
     const g=new T.Group();g.position.set(x,y,z);parent.add(g);return g;
@@ -227,7 +292,7 @@ window.createWorld = function (host) {
     }return papers.get(color)
   }
   function present(p,x,z,w,h,d,c,ribbon){coated(box(p,x,h/2,z,w,h,d,c),wrapPaper(c));box(p,x,h/2+.01,z,w*.15,h+.02,d+.025,ribbon,.15);box(p,x,h+.012,z,w+.01,.035,d*.15,ribbon,.15);
-    for(let s of [-1,1]){const bow=mesh(p,new T.TorusGeometry(w*.13,w*.032,6,12),material(ribbon),x+s*w*.1,h+.09,z);bow.rotation.z=s*.4;bow.scale.y=.58}}
+    for(let s of [-1,1]){const bow=mesh(p,new T.TorusGeometry(w*.13,w*.032,6,12),material(ribbon,.15),x+s*w*.1,h+.09,z);bow.rotation.z=s*.4;bow.scale.y=.58}}
   present(tree,1.45,.72,.83,.69,.73,red,brass);present(tree,-.74,1.19,.92,.78,.77,0xd2b079,pine);present(tree,.26,1.56,.85,.53,.66,pine,red);
   const steps=[{x:2.42,z:-8.72,w:1.8,h:2.65,d:1.22},{x:3.45,z:-7.61,w:1.38,h:1.64,d:1.13},{x:4.24,z:-6.56,w:1.19,h:.75,d:1.08}];
   steps.forEach((s,i)=>{present(scene,s.x,s.z,s.w,s.h,s.d,[pine,red,0xd4b27e][i],[brass,cream,red][i]);obstacle(s.x,s.z,s.w,s.d,s.h)});
@@ -289,9 +354,9 @@ window.createWorld = function (host) {
   for(const [x,z] of [[11.8,-5.1],[-12.3,6.1]]){
     const g=group(scene,x,0,z);
     cyl(g,0,.12,0,.48,.62,.24,brass,24,.45);cyl(g,0,1.83,0,.065,.08,3.48,brass,16,.55);
-    const shade=cyl(g,0,3.64,0,.49,.85,.96,cream,24);shade.material=new T.MeshStandardMaterial({map:surface('felt',cream).map,color:0xffdfa2,emissive:0xffba63,emissiveIntensity:.42});
+    const shade=cyl(g,0,3.64,0,.49,.85,.96,cream,24);shade.material=new T.MeshStandardMaterial({map:surface('felt',cream).map,color:0xffdfa2,emissive:0xffba63,emissiveIntensity:.42});lampShades.push(shade.material);
     cyl(g,0,3.17,0,.85,.85,.045,brass,32,.45);ball(g,0,4.18,0,.10,.11,.1,brass,.4);
-    const light=new T.PointLight(0xffca83,29,10);light.position.set(x,3.05,z);scene.add(light);obstacle(x,z,1,1,3.9)
+    const light=new T.PointLight(0xffca83,29,10);light.position.set(x,3.05,z);scene.add(light);lampLights.push(light);obstacle(x,z,1,1,3.9)
   }
   // Round a shared subdivided block while retaining broad upholstered faces.
   const padding = new T.BoxGeometry(1,1,1,12,12,12);
@@ -337,7 +402,7 @@ window.createWorld = function (host) {
   mesh(table,new T.TorusGeometry(.145,.048,8,18),material(cream),1.13,1.94,0);
   obstacle(-8.3,4.85,4.05,2.24,1.68);
 
-  scene.add(new T.HemisphereLight(0xb1c4d9,0x76523d,.61));
+  const skyLight=new T.HemisphereLight(0xb1c4d9,0x76523d,.61);scene.add(skyLight);
   const key=new T.DirectionalLight(0xffc48e,1.36);key.position.set(-7,14,4);key.castShadow=true;key.shadow.mapSize.set(1024,1024);
   Object.assign(key.shadow.camera,{left:-19,right:19,top:17,bottom:-17,far:40});key.shadow.normalBias=.028;scene.add(key);
   const moon=new T.DirectionalLight(0x9ac6ef,1.47);moon.position.set(5,6,-5);scene.add(moon);
@@ -349,7 +414,7 @@ window.createWorld = function (host) {
     c.fillStyle='#d6e4eb';c.fillRect(36,65,48,51);c.fillStyle='#f9c587';c.fillRect(280,95,68,42)
   });
   reflections.mapping=T.EquirectangularReflectionMapping;scene.environment=reflections;
-  const scuffs=texture(256,256,(c,w,h)=>{
+  scuffs=texture(256,256,(c,w,h)=>{
     c.fillStyle='#999';c.fillRect(0,0,w,h);
     for(let i=0;i<1600;i++){const x=random()*w,y=random()*h;c.strokeStyle=random()<.2?'#d3d3d3':'#858585';c.lineWidth=.65;c.beginPath();c.moveTo(x,y);c.lineTo(x+random()*11,y-2*random());c.stroke()}
   });scuffs.colorSpace=T.NoColorSpace;
@@ -425,13 +490,16 @@ window.createWorld = function (host) {
     for(const type of ['peppermint','snowburst','jingle','fireball']){guns[type]=blaster(mount,type);guns[type].visible=type==='peppermint'}
     const muzzle=group(mount,0,.01,1.35);
     function equip(type){for(const [id,gun] of Object.entries(guns))gun.visible=id===type;muzzle.position.z={peppermint:1.35,snowburst:1.11,jingle:1.45,fireball:1.39}[type]}
+    const aimLocal=V();
     function pointGun(at){
-      const local=body.worldToLocal(at.clone()).sub(mount.position);
+      const local=body.worldToLocal(aimLocal.copy(at)).sub(mount.position);
       mount.rotation.order='YXZ';
       mount.rotation.y=T.MathUtils.clamp(Math.atan2(local.x,local.z),-.99,.99);
       mount.rotation.x=T.MathUtils.clamp(-Math.atan2(local.y,Math.hypot(local.x,local.z)),-.92,.8);
       mount.updateWorldMatrix(true,true);
     }
+    for(const leg of legs)weld(leg);weld(head);for(const gun of Object.values(guns))weld(gun);
+    weld(body,new Set([...legs,head,mount]));
     return {body,legs,muzzle,equip,pointGun,head,mount,coreMat};
   }
   const hunter=buildKrampus(),quarry=createShelfDoll(elf,{T,V,group,mesh,surface,texture});
@@ -446,6 +514,7 @@ window.createWorld = function (host) {
   }
   const pickups=[station('snowburst','Snowburst',-1.6,-5.4,0x99e4f3),station('jingle','Jingle repeater',6.4,1.2,0xffca76),station('fireball','Yule Log',-3.4,7.6,0xff7737)];
   // Batch static room geometry by material, keeping the cutaway walls independent.
+  const twins=new Map();
   function batch(root,exclude){
     const buckets=new Map();root.updateWorldMatrix(true,true);
     const inverse=root.matrixWorld.clone().invert();
@@ -453,12 +522,19 @@ window.createWorld = function (host) {
       const id=o.geometry.uuid+o.material.uuid;if(!buckets.has(id))buckets.set(id,[]);buckets.get(id).push(o);
     }else o.children.forEach(visit)};root.children.forEach(visit);
     for(const objects of buckets.values()){if(objects.length<2)continue;
-      const first=objects[0],batch=new T.InstancedMesh(first.geometry,first.material,objects.length);
+      // An instanced batch gets its own copy of the material: sharing one between instanced and plain meshes
+      // makes the renderer rebuild its shader lookup every time it switches between them.
+      if(!twins.has(objects[0].material))twins.set(objects[0].material,objects[0].material.clone());
+      const first=objects[0],batch=new T.InstancedMesh(first.geometry,twins.get(first.material),objects.length);
       objects.forEach((o,i)=>{batch.setMatrixAt(i,new T.Matrix4().multiplyMatrices(inverse,o.matrixWorld));o.removeFromParent()});
       batch.castShadow=batch.receiveShadow=true;root.add(batch);
     }
   }
-  for(const w of walls)batch(w,new Set([...flame,...doorParts]));batch(scene,new Set([...walls,robot,elf,train,treeLights,treeStar,...presents.map(p=>p.group),...pickups.map(p=>p.base)]));
+  const moving=new Set([...walls,robot,elf,train,treeLights,treeStar,...presents.map(p=>p.group),...pickups.map(p=>p.base)]);
+  for(const w of walls)weld(w,new Set([...flame,...doorParts]));weld(scene,moving);
+  for(const w of walls)batch(w,new Set([...flame,...doorParts]));batch(scene,moving);
+  for(const car of trainCars)weld(car);for(const p of presents)weld(p.group);for(const exit of exits)if(exit.leaf)weld(exit.leaf);
+  for(const pad of pickups){weld(pad.display);weld(pad.base,new Set([pad.display]))}
   // Swags of fairy lights along the picture rail hide with their wall in the cutaway view.
   for(const w of walls){
     const length=w===north||w===south?2*bounds.x:2*bounds.z,spans=Math.round(length/3.4),points=[],wire=[];
@@ -493,11 +569,11 @@ window.createWorld = function (host) {
     const g=c.createRadialGradient(32,32,0,32,32,32);g.addColorStop(0,'#ffffff');g.addColorStop(.12,'#ffedba');g.addColorStop(.4,'rgba(255,187,108,.48)');g.addColorStop(1,'rgba(255,160,70,0)');c.fillStyle=g;c.fillRect(0,0,w,h)
   });
   const flash=new T.Sprite(new T.SpriteMaterial({map:glow,blending:T.AdditiveBlending,depthWrite:false,color:0xffb36a}));
-  const flashLight=new T.PointLight(0xffae69,0,5);scene.add(flash,flashLight);flash.visible=false;
+  const flashTint=new T.Color(0xffae69),heroTint=new T.Color(0xffd4a8);scene.add(flash);flash.visible=false;
   let flashAt=-1000;
   function flashMuzzle(weapon){
-    hunter.muzzle.getWorldPosition(flash.position);flashLight.position.copy(flash.position);
-    flash.material.color.setHex(weapon==='snowburst'?0x99e3ff:0xffba7c);flashLight.color.copy(flash.material.color);
+    hunter.muzzle.getWorldPosition(flash.position);
+    flash.material.color.setHex(weapon==='snowburst'?0x99e3ff:0xffba7c);flashTint.copy(flash.material.color);
     flashAt=performance.now();flash.visible=true
   }
   const shadowMap=texture(64,64,(c)=>{
@@ -511,22 +587,31 @@ window.createWorld = function (host) {
   emberGeometry.setAttribute('position',emberPositions);
   const sparks=new T.Points(emberGeometry,new T.PointsMaterial({color:0xffba76,map:glow,size:.067,transparent:true,blending:T.AdditiveBlending,depthWrite:false}));
   sparks.frustumCulled=false;scene.add(sparks);
-  let quality='high';
+  let quality='high',resolution=1;
   function resize(){
     const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;
     renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
     post.setSize(renderer.domElement.width,renderer.domElement.height)
   }
+  function pixels(){renderer.setPixelRatio(Math.max(.5,Math.min(window.devicePixelRatio||1,quality==='high'?(coarse?1.5:1.75):quality==='medium'?1.25:1)*resolution))}
+  // Auto quality floats the render resolution inside a level before it gives up any effects.
+  function setResolution(scale){if(Math.abs(scale-resolution)<.005)return;resolution=scale;pixels();resize()}
   // high: bloom + MSAA. medium: bloom at a lower pixel ratio. low: direct rendering without sun shadows.
   function setQuality(level){
-    quality=level;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,level==='high'?(coarse?1.5:1.75):level==='medium'?1.25:1));
+    quality=level;pixels();
     post.setQuality(level!=='low',level==='high'?4:0);key.castShadow=level!=='low';
     key.shadow.mapSize.setScalar(level==='high'?2048:1024);if(key.shadow.map){key.shadow.map.dispose();key.shadow.map=null}
     resize()
   }
   const observer=new ResizeObserver(resize);observer.observe(host);
-  let lastTime=0,trainAngle=0,trainBoost=0;
+  let lastTime=0,trainAngle=0,trainBoost=0,dark=0,fireDim=1,heroBase=7;
+  // Lights Out: the lamps die and the room is left to the fire, the moon and the fairy lights.
+  function setDark(amount){
+    if(Math.abs(amount-dark)<.002)return;dark=amount;
+    skyLight.intensity=.61-.55*dark;key.intensity=1.36-1.31*dark;moon.intensity=1.47-1.05*dark;heroBase=7+6*dark;fireDim=1-.45*dark;post.uniforms.exposure.value=1.12-.2*dark;
+    for(const light of lampLights)light.intensity=29*(1-.94*dark);
+    for(const shade of lampShades)shade.emissiveIntensity=.42*(1-.9*dark)
+  }
   const trainHead=V();
   function tootTrain(){trainBoost=3.2}
   function render(t,look={}){
@@ -535,12 +620,14 @@ window.createWorld = function (host) {
     flurry.uniforms.time.value=t;flurry.uniforms.pixelScale.value=renderer.domElement.height||400;
     moteMaterial.uniforms.time.value=t;moteMaterial.uniforms.scale.value=renderer.domElement.height||400;
     north.visible=camera.position.z>-bounds.z+.1;south.visible=camera.position.z<bounds.z-.1;west.visible=camera.position.x>-bounds.x+.1;east.visible=camera.position.x<bounds.x-.1;
-    flame.forEach((f,i)=>f.scale.y=.91+.17*Math.sin(t*6.5+i*2.5));fireLight.intensity=24+2.5*Math.sin(t*7)+1.6*Math.sin(t*11.6);
+    flame.forEach((f,i)=>f.scale.y=.91+.17*Math.sin(t*6.5+i*2.5));fireLight.intensity=(24+2.5*Math.sin(t*7)+1.6*Math.sin(t*11.6))*fireDim;
     for(const {base,display} of pickups)if(base.visible){display.rotation.y=t*1.15;display.position.y=.49+.085*Math.sin(t*2.6)}
     contact.position.set(robot.position.x,.043,robot.position.z);contact.rotation.z=robot.rotation.y;
-    heroLight.position.set(robot.position.x-Math.sin(robot.rotation.y)*.9,2.5,robot.position.z-Math.cos(robot.rotation.y)*.9);
     const flashPower=Math.max(0,1-(performance.now()-flashAt)/95);
-    flash.visible=flashPower>0;flash.scale.setScalar(.62*flashPower);flashLight.intensity=flashPower*12;
+    flash.visible=flashPower>0;flash.scale.setScalar(.62*flashPower);
+    // Krampus's fill light doubles as the muzzle flash: it jumps to the barrel and flares for a few frames.
+    heroLight.position.set(robot.position.x-Math.sin(robot.rotation.y)*.9,2.5,robot.position.z-Math.cos(robot.rotation.y)*.9).lerp(flash.position,flashPower);
+    heroLight.color.copy(heroTint).lerp(flashTint,flashPower);heroLight.intensity=heroBase+flashPower*12;
     for(let i=0;i<emberCount;i++){
       const [a,b,c]=seeds[i],age=(b+t*(.18+c*.13))%1;
       emberPositions.setXYZ(i,.6+(a-.5)*2.2+Math.sin(t*1.7+b*11)*age*.16,.7+age*(1.5+c*.8),-9.77+c*.25+age*.19)
@@ -555,7 +642,9 @@ window.createWorld = function (host) {
       }
       string.mesh.instanceColor.needsUpdate=true
     }
-    treeGlow.color.setHSL((t*.05)%1,.75,.6);treeStar.rotation.y=t*.8;
+    const blaze=treeShow.heat;
+    if(blaze>0){treeGlow.color.setHex(0xff842d);treeGlow.intensity=10+blaze}else{treeGlow.color.setHSL((t*.05)%1,.75,.6);treeGlow.intensity=10}
+    treeStar.rotation.y=t*.8;
     trainBoost=Math.max(0,trainBoost-dt);trainAngle+=dt*(.5+trainBoost*.9);
     trainCars.forEach((car,i)=>{
       const a=trainAngle-i*.245;car.position.set(Math.cos(a)*trainRadius,0,Math.sin(a)*trainRadius);car.rotation.y=-a;
@@ -569,7 +658,23 @@ window.createWorld = function (host) {
     if(look.flash)u.flash.value.set(look.flash[0],look.flash[1],look.flash[2],look.flash[3]);else u.flash.value.w=0;
     post.render(scene,camera)
   }
-  const dog=createFamilyDog(scene,{T,V,group,mesh,ball,box,rod,material,texture});
+  // Draws one frame with every pooled and hidden object showing, so each shader is compiled and each texture
+  // uploaded before play starts instead of stalling the frame in which something first appears.
+  function warm(){
+    const hidden=[],culled=[],empty=[];
+    scene.traverse(o=>{
+      if(!o.visible){hidden.push(o);o.visible=true}
+      if(o.frustumCulled){culled.push(o);o.frustumCulled=false}
+      if(o.isInstancedMesh&&o.count===0){empty.push(o);o.count=1}
+    });
+    post.render(scene,camera);
+    for(const o of hidden)o.visible=false;for(const o of culled)o.frustumCulled=true;for(const o of empty)o.count=0
+  }
+  // The room itself never moves: freeze its matrices so each frame only recomputes what is alive.
+  const alive=new Set([robot,elf,train,treeStar,...presents.map(p=>p.group),...pickups.map(p=>p.base),...flame,...doorParts,heroLight,flash,contact,frostShell]);
+  (function settle(o){if(alive.has(o))return;o.updateMatrix();o.matrixAutoUpdate=false;o.children.forEach(settle)})(scene);
+  scene.updateMatrixWorld(true);
+  const dog=createFamilyDog(scene,{T,V,group,mesh,ball,box,rod,material,texture,weld});
   const firFlame=texture(96,160,c=>{
     function tongue(left,right,tipX,tipY,base,hot){
       const fill=c.createLinearGradient(0,tipY,0,152);
@@ -588,7 +693,7 @@ window.createWorld = function (host) {
   const fireballGlow=new T.SpriteMaterial({map:glow,color:0xff6924,blending:T.AdditiveBlending,transparent:true,depthWrite:false});
   const kit={T,V,group,mesh,box,ball,cyl,rod,material,texture,surface};
   setQuality(coarse?'medium':'high');
-  return {kit,post,glow,fireballGlow,treeShow,dog,scene,camera,renderer,robot,elf,hunter,quarry,obstacles,bounds,mantel,steps,pickups,presents,exits,perches,trainHead,tootTrain,render,resize,setQuality,showFrost,flashMuzzle,get quality(){return quality},hearth:V(.6,1,-10)}
+  return {kit,post,glow,fireballGlow,treeShow,dog,scene,camera,renderer,robot,elf,hunter,quarry,obstacles,bounds,mantel,steps,pickups,presents,exits,perches,trainHead,tootTrain,setDark,render,resize,setQuality,setResolution,warm,showFrost,flashMuzzle,get quality(){return quality},hearth:V(.6,1,-10)}
 };
 
 // The tree keeps its movement obstacle. Shots use the narrower outline of its branches.
@@ -615,8 +720,9 @@ function createTreeShow(T,scene,tree,obstacle,needles,flameMap,glowMap){
   const snowGeometry=new T.BufferGeometry(),positions=new T.Float32BufferAttribute(new Float32Array(96*3),3);
   snowGeometry.setAttribute('position',positions);
   const snow=new T.Points(snowGeometry,new T.PointsMaterial({map:glowMap,color:0xeaFAff,size:.095,transparent:true,depthWrite:false}));
-  const light=new T.PointLight(0xff842d,0,12);light.position.set(0,2,0);
-  root.add(fire,snow,light);fire.frustumCulled=snow.frustumCulled=false;
+  // The blaze borrows the tree's own glow light: every extra point light costs each pixel in the room.
+  let heatLevel=0;
+  root.add(fire,snow);fire.frustumCulled=snow.frustumCulled=false;
   const stamp=new T.Object3D(),impact=new T.Vector3(),normalColor=needles.color.clone(),frostColor=new T.Color(0xf3fcff);
   const tongues=Array.from({length:38},(_,i)=>{
     const h=.58+4.45*(i+.5)/38,a=i*2.39996,r=(5.52-h)*.36;
@@ -624,7 +730,7 @@ function createTreeShow(T,scene,tree,obstacle,needles,flameMap,glowMap){
   });
   let started=null;
   function reset(){
-    started=null;fire.visible=snow.visible=false;light.intensity=0;
+    started=null;fire.visible=snow.visible=false;heatLevel=0;
     needles.color.copy(normalColor);needles.emissive.setHex(0);
   }
   function ignite(point,time){
@@ -646,7 +752,7 @@ function createTreeShow(T,scene,tree,obstacle,needles,flameMap,glowMap){
       }
       fire.instanceMatrix.needsUpdate=true;
     }
-    light.intensity=heat*Math.min(1,age*2)*(reduced.matches?31:31+4*Math.sin(age*6));
+    heatLevel=heat*Math.min(1,age*2)*(reduced.matches?31:31+4*Math.sin(age*6));
     if(snow.visible){
       const t=age-5;
       for(let i=0;i<positions.count;i++){
@@ -660,5 +766,5 @@ function createTreeShow(T,scene,tree,obstacle,needles,flameMap,glowMap){
     needles.color.copy(normalColor).lerp(frostColor,frost);
     needles.emissive.setRGB(.11*frost,.17*frost,.19*frost);
   }
-  reset();return {obstacle,contact,ignite,render,reset,get triggered(){return started!==null}};
+  reset();return {obstacle,contact,ignite,render,reset,get triggered(){return started!==null},get heat(){return heatLevel}};
 }

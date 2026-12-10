@@ -119,7 +119,7 @@ function createShelfDoll(parent, {T, V, group, mesh, surface, texture}) {
   return {body,legs,knees,arms,head,aim:group(body,0,1.27,0)};
 }
 
-// Lightweight horde elves. Each one is seven draw calls built from vertex-coloured, merged parts.
+// Lightweight horde elves, built from vertex-coloured, merged parts and drawn as instanced crowds.
 function createElfMinionKit(T, feltMap) {
   'use strict';
   const tint = new T.Color(), matrix = new T.Matrix4(), euler = new T.Euler(), quat = new T.Quaternion();
@@ -154,7 +154,8 @@ function createElfMinionKit(T, feltMap) {
     thief: {suit: 0xd02a30, trim: 0xfff0d4, stripe: 0xffffff, shoe: 0x2f6a3c, eye: '#3d6b4e', hair: 0x6a3a1c},
     frost: {suit: 0x3a8fe0, trim: 0xf2fbff, stripe: 0xdff3ff, shoe: 0x27508c, eye: '#2f79c2', hair: 0xe9eef2},
     scout: {suit: 0x35a84d, trim: 0xffd76a, stripe: 0xfff3c2, shoe: 0x7a4a22, eye: '#6b4a2a', hair: 0xc2571f},
-    brute: {suit: 0x8a45c4, trim: 0xf0b94a, stripe: 0x2d1f3d, shoe: 0x2a2320, eye: '#8a2f2f', hair: 0x2d2018}
+    brute: {suit: 0x8a45c4, trim: 0xf0b94a, stripe: 0x2d1f3d, shoe: 0x2a2320, eye: '#8a2f2f', hair: 0x2d2018},
+    gold: {suit: 0xf5b921, trim: 0xfff6d0, stripe: 0xfff1a8, shoe: 0x9a6a12, eye: '#9a6218', hair: 0xfff0b0}
   };
   function face(palette, brute) {
     const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256;
@@ -189,8 +190,10 @@ function createElfMinionKit(T, feltMap) {
   headGeometry.computeVertexNormals();
   const felt = new T.MeshStandardMaterial({map: feltMap, vertexColors: true, roughness: .86});
   // Suits glow faintly in their own colour so elves read against the dark lodge.
+  const glow = {value: .3};
   felt.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += vColor.rgb * .3;');
+    shader.uniforms.suitGlow = glow;
+    shader.fragmentShader = 'uniform float suitGlow;\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += vColor.rgb * suitGlow;');
   };
   const sets = {};
   function geometries(type) {
@@ -225,21 +228,40 @@ function createElfMinionKit(T, feltMap) {
     const skinMaterial = new T.MeshStandardMaterial({map: face(p, type === 'brute'), roughness: .55, emissive: 0x2a1a12});
     return sets[type] = {torso, hat, arm, leg, skinMaterial};
   }
+  // A minion is only a skeleton of empty groups. Its parts are drawn by per-type instanced meshes,
+  // so a room full of elves costs five draw calls per elf type rather than seven per elf.
   function build(type) {
-    const g = geometries(type), root = new T.Group(), body = new T.Group();
+    const root = new T.Group(), body = new T.Group();
     root.add(body);
-    const add = (parent, geometry, material) => { const m = new T.Mesh(geometry, material); parent.add(m); return m; };
-    add(body, g.torso, felt);
     const head = new T.Group(); head.position.set(0, 1.62, .01); body.add(head);
-    add(head, headGeometry, g.skinMaterial); add(head, g.hat, felt);
     const arms = [], legs = [];
     for (const side of [-1, 1]) {
-      const arm = new T.Group(); arm.position.set(side * .21, 1.3, 0); body.add(arm); add(arm, g.arm, felt); arms.push(arm);
-      const leg = new T.Group(); leg.position.set(side * .112, .91, 0); body.add(leg); add(leg, g.leg, felt); legs.push(leg);
+      const arm = new T.Group(); arm.position.set(side * .21, 1.3, 0); body.add(arm); arms.push(arm);
+      const leg = new T.Group(); leg.position.set(side * .112, .91, 0); body.add(leg); legs.push(leg);
     }
     const aim = new T.Group(); aim.position.set(0, 1.27, 0); body.add(aim);
     const carry = new T.Group(); carry.position.set(0, 2.42, .05); body.add(carry);
-    return {root, body, head, arms, legs, aim, carry};
+    return {root, body, head, arms, legs, aim, carry, type};
   }
-  return {build, palettes};
+  const crowds = {}, drawn = [];
+  function crowd(type, capacity, parent) {
+    const g = geometries(type);
+    const make = (geometry, material, count) => {
+      const mesh = new T.InstancedMesh(geometry, material, count);
+      mesh.count = 0; mesh.visible = false; mesh.frustumCulled = false; parent.add(mesh); drawn.push(mesh);
+      return mesh;
+    };
+    crowds[type] = {torso: make(g.torso, felt, capacity), head: make(headGeometry, g.skinMaterial, capacity), hat: make(g.hat, felt, capacity),
+      arm: make(g.arm, felt, capacity * 2), leg: make(g.leg, felt, capacity * 2)};
+  }
+  function begin() { for (const mesh of drawn) mesh.count = 0; }
+  // Copies one posed skeleton into its crowd. The skeleton's world matrices must be current.
+  function place(model) {
+    const c = crowds[model.type];
+    c.torso.setMatrixAt(c.torso.count++, model.body.matrixWorld);
+    c.head.setMatrixAt(c.head.count++, model.head.matrixWorld); c.hat.setMatrixAt(c.hat.count++, model.head.matrixWorld);
+    for (let i = 0; i < 2; i++) { c.arm.setMatrixAt(c.arm.count++, model.arms[i].matrixWorld); c.leg.setMatrixAt(c.leg.count++, model.legs[i].matrixWorld); }
+  }
+  function end() { for (const mesh of drawn) { mesh.visible = mesh.count > 0; if (mesh.count) mesh.instanceMatrix.needsUpdate = true; } }
+  return {build, crowd, begin, place, end, palettes, glow};
 }

@@ -112,7 +112,9 @@ function createFX(T, scene) {
       stamp.position.set(P.x[i], P.y[i], P.z[i]); stamp.rotation.set(P.rot[i], P.rot[i] * .7, 0); stamp.scale.set(s, s * P.flat[i], s);
       stamp.updateMatrix(); tuft.setMatrixAt(i, stamp.matrix);
     }
-    tuft.count = alive; tuft.instanceMatrix.needsUpdate = true;
+    // Only the live slice of each buffer goes to the GPU, and nothing at all on a quiet frame.
+    tuft.count = alive;
+    if (alive) { tuft.instanceMatrix.addUpdateRange(0, alive * 16); tuft.instanceMatrix.needsUpdate = true; }
     for (let i = 0; i < glowing; i++) {
       G.life[i] -= dt;
       if (G.life[i] <= 0) { glowing--; for (const key in G) G[key][i] = G[key][glowing]; i--; continue; }
@@ -122,7 +124,10 @@ function createFX(T, scene) {
       glowPosition.setXYZ(i, G.x[i], G.y[i], G.z[i]); glowTint.setXYZ(i, G.r[i] * fade, G.g[i] * fade, G.b[i] * fade); glowSize.setX(i, G.size[i] * (.5 + .5 * fade));
     }
     glowGeometry.setDrawRange(0, glowing);
-    glowPosition.needsUpdate = glowTint.needsUpdate = glowSize.needsUpdate = true;
+    if (glowing) {
+      glowPosition.addUpdateRange(0, glowing * 3); glowTint.addUpdateRange(0, glowing * 3); glowSize.addUpdateRange(0, glowing);
+      glowPosition.needsUpdate = glowTint.needsUpdate = glowSize.needsUpdate = true;
+    }
     glowMaterial.uniforms.scale.value = viewportHeight * .5 / Math.tan(camera.fov * Math.PI / 360);
     for (const r of rings) {
       if (r.life <= 0) continue;
