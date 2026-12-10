@@ -146,3 +146,53 @@ test('the golden elf is a bonus target that never appears in a wave queue', () =
   assert.ok(R.ELF_TYPES.gold.score > R.ELF_TYPES.brute.score);
   for (let n = 1; n <= 20; n++) assert.ok(!R.waveQueue(R.waveSpec(n), R.mulberry(n)).includes('gold'));
 });
+
+// A pretend device: frame time is whichever is longer, the display interval or the GPU's time for the pixels asked of it.
+function device(governor, {vsync = 16.7, cost, seconds = 40}) {
+  const changes = [];
+  let last = 0;
+  for (let t = 0; t < seconds; ) {
+    const gpu = cost(governor.level, governor.scale), ms = Math.max(vsync, Math.ceil(gpu / vsync) * vsync);
+    const change = governor.frame(ms);
+    if (change) changes.push(change);
+    t += ms / 1000; last = ms;
+  }
+  return {changes, last};
+}
+
+test('auto quality leaves a fast machine alone', () => {
+  const g = R.createGovernor('high');
+  const {changes} = device(g, {cost: () => 6});
+  assert.equal(changes.length, 0); assert.equal(g.level, 'high'); assert.equal(g.scale, 1);
+});
+
+test('auto quality trades resolution for frame rate before it drops effects', () => {
+  const g = R.createGovernor('high');
+  // 26 ms at full resolution, scaling with pixel count: about 0.78 scale reaches 60 fps.
+  const {changes, last} = device(g, {cost: (level, scale) => 26 * scale * scale});
+  assert.equal(g.level, 'high'); assert.ok(g.scale < 1 && g.scale >= .6, 'scale ' + g.scale);
+  assert.ok(last <= 17, 'holds 60 fps, got ' + last);
+  assert.ok(changes.length <= 6, 'settles without thrashing: ' + changes.length);
+});
+
+test('auto quality steps down a level when the resolution floor is not enough', () => {
+  const g = R.createGovernor('high');
+  const {last} = device(g, {cost: (level, scale) => (level === 'high' ? 70 : level === 'medium' ? 40 : 14) * scale * scale, seconds: 60});
+  assert.equal(g.level, 'medium'); assert.ok(last <= 17, 'got ' + last);
+  const weak = R.createGovernor('high');
+  device(weak, {cost: (level, scale) => (level === 'low' ? 30 : 120) * scale * scale, seconds: 60});
+  assert.equal(weak.level, 'low'); assert.ok(weak.scale < 1);
+});
+
+test('auto quality stands down when fewer pixels do not help', () => {
+  const g = R.createGovernor('high');
+  // A browser capping the game at 30 fps: nothing the renderer does changes the frame time.
+  const {changes} = device(g, {vsync: 33.4, cost: () => 5});
+  assert.equal(g.locked, true); assert.equal(g.level, 'high'); assert.equal(g.scale, 1);
+  assert.ok(changes.length <= 4, 'changes ' + changes.length);
+});
+
+test('auto quality ignores a long pause between frames', () => {
+  const g = R.createGovernor('high');
+  for (let i = 0; i < 200; i++) assert.equal(g.frame(i % 50 === 0 ? 4000 : 16.7), null);
+});

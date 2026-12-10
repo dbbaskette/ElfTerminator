@@ -119,7 +119,7 @@ function createShelfDoll(parent, {T, V, group, mesh, surface, texture}) {
   return {body,legs,knees,arms,head,aim:group(body,0,1.27,0)};
 }
 
-// Lightweight horde elves. Each one is seven draw calls built from vertex-coloured, merged parts.
+// Lightweight horde elves, built from vertex-coloured, merged parts and drawn as instanced crowds.
 function createElfMinionKit(T, feltMap) {
   'use strict';
   const tint = new T.Color(), matrix = new T.Matrix4(), euler = new T.Euler(), quat = new T.Quaternion();
@@ -228,21 +228,40 @@ function createElfMinionKit(T, feltMap) {
     const skinMaterial = new T.MeshStandardMaterial({map: face(p, type === 'brute'), roughness: .55, emissive: 0x2a1a12});
     return sets[type] = {torso, hat, arm, leg, skinMaterial};
   }
+  // A minion is only a skeleton of empty groups. Its parts are drawn by per-type instanced meshes,
+  // so a room full of elves costs five draw calls per elf type rather than seven per elf.
   function build(type) {
-    const g = geometries(type), root = new T.Group(), body = new T.Group();
+    const root = new T.Group(), body = new T.Group();
     root.add(body);
-    const add = (parent, geometry, material) => { const m = new T.Mesh(geometry, material); parent.add(m); return m; };
-    add(body, g.torso, felt);
     const head = new T.Group(); head.position.set(0, 1.62, .01); body.add(head);
-    add(head, headGeometry, g.skinMaterial); add(head, g.hat, felt);
     const arms = [], legs = [];
     for (const side of [-1, 1]) {
-      const arm = new T.Group(); arm.position.set(side * .21, 1.3, 0); body.add(arm); add(arm, g.arm, felt); arms.push(arm);
-      const leg = new T.Group(); leg.position.set(side * .112, .91, 0); body.add(leg); add(leg, g.leg, felt); legs.push(leg);
+      const arm = new T.Group(); arm.position.set(side * .21, 1.3, 0); body.add(arm); arms.push(arm);
+      const leg = new T.Group(); leg.position.set(side * .112, .91, 0); body.add(leg); legs.push(leg);
     }
     const aim = new T.Group(); aim.position.set(0, 1.27, 0); body.add(aim);
     const carry = new T.Group(); carry.position.set(0, 2.42, .05); body.add(carry);
-    return {root, body, head, arms, legs, aim, carry};
+    return {root, body, head, arms, legs, aim, carry, type};
   }
-  return {build, palettes, glow};
+  const crowds = {}, drawn = [];
+  function crowd(type, capacity, parent) {
+    const g = geometries(type);
+    const make = (geometry, material, count) => {
+      const mesh = new T.InstancedMesh(geometry, material, count);
+      mesh.count = 0; mesh.visible = false; mesh.frustumCulled = false; parent.add(mesh); drawn.push(mesh);
+      return mesh;
+    };
+    crowds[type] = {torso: make(g.torso, felt, capacity), head: make(headGeometry, g.skinMaterial, capacity), hat: make(g.hat, felt, capacity),
+      arm: make(g.arm, felt, capacity * 2), leg: make(g.leg, felt, capacity * 2)};
+  }
+  function begin() { for (const mesh of drawn) mesh.count = 0; }
+  // Copies one posed skeleton into its crowd. The skeleton's world matrices must be current.
+  function place(model) {
+    const c = crowds[model.type];
+    c.torso.setMatrixAt(c.torso.count++, model.body.matrixWorld);
+    c.head.setMatrixAt(c.head.count++, model.head.matrixWorld); c.hat.setMatrixAt(c.hat.count++, model.head.matrixWorld);
+    for (let i = 0; i < 2; i++) { c.arm.setMatrixAt(c.arm.count++, model.arms[i].matrixWorld); c.leg.setMatrixAt(c.leg.count++, model.legs[i].matrixWorld); }
+  }
+  function end() { for (const mesh of drawn) { mesh.visible = mesh.count > 0; if (mesh.count) mesh.instanceMatrix.needsUpdate = true; } }
+  return {build, crowd, begin, place, end, palettes, glow};
 }

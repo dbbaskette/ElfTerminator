@@ -48,11 +48,12 @@ From wave 3 of Heist Night, a wave may come with a twist. Twisted waves pay an e
 
 ### Your kit
 
-- **Peppermint blaster**: unlimited ammo, reloads on its own.
+- **Peppermint blaster**: unlimited ammo. It reloads when it runs dry and tops itself up whenever you stop firing for a moment.
 - **Snowburst**, **Jingle repeater** and **Yule Log launcher**: pick them up from the glowing pads. The pads restock.
-- **Dash**: a short burst of speed that headbutts any elf in the way. Dash out of a snowball's landing ring at the last moment to earn a frost blast.
+- **Dash**: a short burst of speed that headbutts any elf in the way. A dash that connects recharges almost at once, so headbutts chain through a crowd. Dash out of a snowball's landing ring at the last moment to earn a frost blast.
 - **Power-ups**: elves sometimes drop cocoa rush, double points, a frost blast or a bell blast that stuns the whole room.
 - **Pip the dog** fetches a parcel now and then. Grab it for a frost blast. In the first ten waves of Heist Night he also brings back a stolen present.
+- A dropped present skids over to you once you are within a couple of steps, so a save does not turn into a hunt for the exact spot.
 - Fire a Yule log into the Christmas tree for the tree lighting ceremony and 500 points.
 
 ## Controls
@@ -74,7 +75,9 @@ A gamepad works too: left stick moves, right stick aims, RT fires, A, B or LT da
 
 On a touchscreen, the left pad moves and strafes, dragging the room aims, and tapping an elf shoots it. Hold FIRE and drag for sustained fire. Auto-fire is on by default and can be turned off in Settings.
 
-Settings also cover music and effects volume, aim sensitivity, inverted aim, screen shake and graphics quality. Auto quality steps down by itself if the frame rate drops.
+Clicks and dashes are buffered: one pressed a hair early, or between two frames, still happens.
+
+Settings also cover music and effects volume, aim sensitivity, inverted aim, screen shake and graphics quality. Auto quality lowers the render resolution a step at a time to hold the frame rate, raises it again when there is room, and gives up effects only when that is not enough. If fewer pixels make no difference, as when the browser caps the frame rate, it leaves everything alone.
 
 ## Running it locally
 
@@ -88,16 +91,24 @@ node --test tests/*.cjs
 
 Adding `?playtest` to the URL exposes `window.__kp`, a hook for stepping the simulation and driving it from a script.
 
+## Performance notes
+
+- The room is welded at load: meshes that share a finish are merged into vertex-coloured chunks, so the scene draws in about 180 calls with shadows on, down from about 600.
+- Elves are skeletons of empty groups. Their parts are drawn by instanced meshes, five draw calls per elf type however many are on screen.
+- Every shader is compiled and every texture uploaded by one warm-up frame while the mission loads, so nothing stalls the first time it appears.
+- Static scenery has frozen matrices, and pooled elves are skipped by the renderer's matrix pass.
+- The HUD writes to the DOM only when a value changes, positions markers with transforms, and restarts its pop-up animations without forcing a layout.
+
 ## Code map
 
 | File | Role |
 | --- | --- |
-| `rules.js` | Waves, elf stats, perks, bounties, combo and ranks. Pure and tested. |
+| `rules.js` | Waves, elf stats, perks, bounties, combo, ranks and the auto-quality governor. Pure and tested. |
 | `nav.js` | Grid pathfinding for the elves. Pure and tested. |
 | `game.js` | The run loop, input, shooting, scoring, HUD and menus. |
 | `elves.js` | Presents and the elf squad's behaviour, including the boss. |
 | `world.js` | The room, lighting, Krampus, pickups and the tree show. |
-| `doll.js` | The sculpted boss doll and the lightweight minion elves. |
+| `doll.js` | The sculpted boss doll and the instanced minion elves. |
 | `post.js` | HDR bloom, film grade, frost and flash overlays. |
 | `fx.js` | Pooled stuffing, confetti, sparks and shockwave rings. |
 | `audio.js` | Synthesised sound effects with stereo placement, plus the music transport. |

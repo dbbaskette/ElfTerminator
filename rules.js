@@ -195,6 +195,48 @@
     return {list: next.slice(0, keep), place: place < keep ? place : -1};
   }
 
+  // Auto quality. Feed it every frame time; it answers with a change to make, or null.
+  // Resolution floats first because it is cheap to change and hard to see. Effects are only given up when the
+  // resolution floor still cannot hold 50 fps, and nothing is touched when a lower resolution does not help
+  // (a browser capping the frame rate, or a slow CPU).
+  function createGovernor(level = 'high', options = {}) {
+    const floor = options.floor || .6, slow = options.slow || 20, order = ['high', 'medium', 'low'];
+    let scale = 1, ceiling = 1, average = 16.7, slowTime = 0, calmTime = 0, hold = 0, probe = null, futile = 0, undo = 1, locked = false, clock = 0, retryAt = 0;
+    function frame(ms) {
+      if (!(ms > 0) || ms > 250) { slowTime = calmTime = 0; return null; }
+      const dt = ms / 1000;
+      clock += dt; average += (ms - average) * .1;
+      if (locked) return null;
+      if (hold > 0) {
+        hold -= dt;
+        if (hold > 0 || !probe) return null;
+        const tried = probe; probe = null;
+        if (tried.kind === 'up') {
+          if (average > slow) { ceiling = scale = tried.from; retryAt = clock + 45; slowTime = 0; return {level, scale}; }
+        } else if (average > tried.before * .92) {
+          // Fewer pixels bought nothing. Three times running means the GPU is not the limit: put them back and stand down.
+          if (++futile >= 3) { locked = true; scale = undo; return {level, scale}; }
+        } else futile = 0;
+        return null;
+      }
+      slowTime = average > slow ? slowTime + dt : 0;
+      calmTime = average < slow * .9 ? calmTime + dt : 0;
+      if (slowTime > .7) {
+        slowTime = 0;
+        if (!futile) undo = scale;
+        if (scale > floor + .01) { probe = {kind: 'down', before: average}; scale = Math.max(floor, scale * .85); hold = 1.2; return {level, scale}; }
+        if (level !== 'low') { level = order[order.indexOf(level) + 1]; scale = .85; ceiling = 1; futile = 0; hold = 2; return {level, scale}; }
+        return null;
+      }
+      if (calmTime > 8 && scale < ceiling - .01 && clock >= retryAt) {
+        calmTime = 0; probe = {kind: 'up', from: scale}; scale = Math.min(ceiling, scale / .9); hold = 1.5;
+        return {level, scale};
+      }
+      return null;
+    }
+    return {frame, get level() { return level; }, get scale() { return scale; }, get locked() { return locked; }};
+  }
+
   root.KrampusRules = {ELF_TYPES, MUTATORS, DIFFICULTY, PERKS, PERK_BY_ID, BOUNTIES, RANKS, mulberry, pickMutator, waveSpec, waveQueue, blitzSpawn,
-    comboMultiplier, baseStats, applyPerk, offerPerks, pickBounties, rankFor, recordScore};
+    comboMultiplier, baseStats, applyPerk, offerPerks, pickBounties, rankFor, recordScore, createGovernor};
 })(typeof window !== 'undefined' ? window : globalThis);

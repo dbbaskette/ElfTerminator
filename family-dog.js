@@ -1,5 +1,5 @@
 // Pip crosses the rug carrying a present. His route stays clear of the furniture.
-function createFamilyDog(scene, {T,V,group,mesh,ball,box,rod,material,texture}) {
+function createFamilyDog(scene, {T,V,group,mesh,ball,box,rod,material,texture,weld}) {
   const dog=group(scene), body=group(dog,0,0,0), head=group(body,0,1.27,.79);
   const tan=0xb66c39, ivory=0xf3e2c1, dark=0x332b29;
   const coat=texture(384,256,(c,w,h)=>{
@@ -44,6 +44,9 @@ function createFamilyDog(scene, {T,V,group,mesh,ball,box,rod,material,texture}) 
     const loop=mesh(parcel,new T.TorusGeometry(.074,.015,6,14),material(0xffce70,.3),side*.054,.247,0);
     loop.scale.y=.57;loop.rotation.z=side*.48;
   }
+  // Each moving part becomes a single draw call.
+  for(const part of [...legs,...ears,tail,parcel])weld(part);
+  weld(head,new Set(ears));weld(body,new Set([head,tail,...legs]));
   const halo=mesh(scene,new T.RingGeometry(.41,.47,48),new T.MeshBasicMaterial({color:0x94ffc4,transparent:true,opacity:.70,depthWrite:false,side:T.DoubleSide}),0,.065,0);
   halo.rotation.x=-Math.PI/2;
   const path=new T.CatmullRomCurve3([[-11,-6],[-10,-3.55],[-6.5,-3.46],[-2.8,-5.3],[.2,-5.56],[5,-4.65],[9,-2.4],[11.25,.4],[11.7,4.6],[13.8,5.4]].map(([x,z])=>V(x,0,z)));

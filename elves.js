@@ -68,9 +68,11 @@ function createElfSquad(T, world, nav, presents, snowballs, fx, audio, hooks) {
   const POOL = {thief: 9, scout: 7, frost: 5, brute: 4, gold: 3}, CAP = 30;
   const rand = Math.random, turn = (a, b, alpha) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * Math.min(1, alpha);
   const pool = [], active = [];
+  for (const type in POOL) kit.crowd(type, POOL[type], world.scene);
   for (const type in POOL) for (let i = 0; i < POOL[type]; i++) {
     const model = kit.build(type), def = R.ELF_TYPES[type];
-    model.root.visible = false; model.root.scale.setScalar(def.scale); world.scene.add(model.root);
+    // Skeletons are posed and updated by hand in step(), so the renderer's own pass can skip the whole pool.
+    model.root.visible = false; model.root.matrixWorldAutoUpdate = false; model.root.scale.setScalar(def.scale); world.scene.add(model.root);
     pool.push({type, def, model, root: model.root, alive: false, state: 'idle', center: V(0, 0, 0), pop: V(0, 0, 0), scale: def.scale,
       radius: .76 * def.scale, half: .3 * def.scale / .47, isBoss: false});
   }
@@ -82,7 +84,7 @@ function createElfSquad(T, world, nav, presents, snowballs, fx, audio, hooks) {
   const blobs = new T.InstancedMesh(blobGeometry, new T.MeshBasicMaterial({map: blobMap, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1}), CAP);
   const shells = new T.InstancedMesh(new T.IcosahedronGeometry(1, 1), new T.MeshStandardMaterial({color: 0xa2f1ff, emissive: 0x54b9d4, emissiveIntensity: .8, transparent: true, opacity: .42, flatShading: true, depthWrite: false}), CAP);
   blobs.frustumCulled = shells.frustumCulled = false; blobs.count = shells.count = 0; world.scene.add(blobs, shells);
-  const stamp = new T.Object3D();
+  const stamp = new T.Object3D(), bossBefore = V(0, 0, 0);
 
   // ----- Jingles, the boss, reuses the sculpted shelf doll and its mantel-to-floor escape route. -----
   let routeFlip = Math.random() < .5;
@@ -104,12 +106,12 @@ function createElfSquad(T, world, nav, presents, snowballs, fx, audio, hooks) {
   }
   const boss = {type: 'boss', def: R.ELF_TYPES.boss, model: world.quarry, root: world.elf, alive: false, state: 'idle', isBoss: true,
     center: V(0, 0, 0), pop: V(0, 0, 0), scale: R.ELF_TYPES.boss.scale, radius: .68, half: .62, vx: 0, vz: 0};
-  world.elf.visible = false;
+  world.elf.visible = false; world.elf.matrixWorldAutoUpdate = false;
 
   function reset() {
     for (const e of pool) { e.alive = false; e.root.visible = false; e.state = 'idle'; e.carrying = e.present = e.perch = null; }
     boss.alive = false; boss.root.visible = false; boss.state = 'idle'; world.showFrost(false);
-    active.length = 0; blobs.count = shells.count = 0;
+    active.length = 0; blobs.count = shells.count = 0; kit.begin(); kit.end();
     for (const perch of world.perches) perch.holder = null;
   }
   function pathTo(e, x, z) { e.path = nav.findPath(e.x, e.z, x, z); e.pi = 0; e.stuck = 0; e.goalX = x; e.goalZ = z; }
@@ -361,10 +363,11 @@ function createElfSquad(T, world, nav, presents, snowballs, fx, audio, hooks) {
     e.t += dt; e.flash = Math.max(0, e.flash - dt); e.cool -= dt;
     if (e.state === 'pop') {
       e.vx = e.vz = 0; p.y += dt * 1.6; e.root.rotation.y += dt * 16; e.root.scale.setScalar(Math.max(.01, e.scale * (1 - e.t / 1.3)));
+      e.root.updateMatrixWorld(true);
       if (e.t > 1.3) release(e);
       return;
     }
-    const before = p.clone();
+    const before = bossBefore.copy(p);
     if (e.frozen > 0) { e.frozen -= dt; if (e.frozen <= 0) fx.ice(e.center, 14); }
     else if (e.stun > 0) e.stun -= dt;
     else if (e.vault) {
@@ -461,10 +464,12 @@ function createElfSquad(T, world, nav, presents, snowballs, fx, audio, hooks) {
       if (!nav.isBlocked(b.x + px, b.z + pz)) { b.x += px; b.z += pz; }
     }
     let blobCount = 0, shellCount = 0;
+    kit.begin();
     for (const e of active) {
       if (!e.isBoss) {
         poseMinion(e, dt, time);
         e.center.set(e.x, e.y + 1.27 * e.scale, e.z);
+        e.root.updateMatrixWorld(true); kit.place(e.model);
       }
       if (e.state !== 'pop' && blobCount < CAP) {
         const lift = Math.max(0, e.y - (e.ground || 0)), size = (e.isBoss ? 1.5 : 1.9 * e.scale) * Math.max(.45, 1 - lift * .25);
@@ -478,6 +483,7 @@ function createElfSquad(T, world, nav, presents, snowballs, fx, audio, hooks) {
         shells.setMatrixAt(shellCount++, stamp.matrix);
       }
     }
+    kit.end();
     blobs.count = blobCount; shells.count = shellCount;
     blobs.instanceMatrix.needsUpdate = shells.instanceMatrix.needsUpdate = true;
   }

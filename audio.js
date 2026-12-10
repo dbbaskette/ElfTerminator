@@ -121,9 +121,13 @@ function createArcadeAudio(music) {
     for (const hz of notes) { tone(out, t, hz, hz, duration, amp, shape, .02); tone(out, t, hz * 2.005, hz * 2.005, duration * .7, amp * .25, 'sine', .02); }
   }
 
+  const lastCue = {};
   function cue(id, at, n = 0) {
     if (!enabled || !ctx) return;
     const t = ctx.currentTime + .004;
+    // The same cue twice inside a few frames only makes it louder, so a five-elf blast builds one voice, not five.
+    if (t - lastCue[id] < .02) return;
+    lastCue[id] = t;
     switch (id) {
       // Blasters
       case 'peppermint': { const o = bus(null, .8); tone(o, t, 620, 150, .11, .5, 'square'); tone(o, t, 180, 46, .22, .7); grit(o, t, 2600, 420, .13, .7); break; }

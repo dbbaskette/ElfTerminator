@@ -30,7 +30,7 @@ function createRoomSurfaces(THREE, atlas, anisotropy) {
     tex.wrapS=tex.wrapT=name==='paper'||name==='brick'?THREE.RepeatWrapping:THREE.MirroredRepeatWrapping;
     tex.repeat.set(u,v);tex.anisotropy=Math.min(8,anisotropy);
     const mat=new THREE.MeshStandardMaterial({color,map:tex,bumpMap:tex,bumpScale:{wood:.019,floor:.022,paper:.008,wool:.023,felt:.007,brick:.055}[name],roughness:name==='floor'?.48:name==='wood'?.55:.91});
-    materials.set(key,mat);return mat
+    mat.userData.surface={name,u,v};materials.set(key,mat);return mat
   }
   return get
 }

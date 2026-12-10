@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const $ = id => document.getElementById(id);
+  const elements = {}, $ = id => elements[id] || (elements[id] = document.getElementById(id));
   const T = window.THREE, R = window.KrampusRules;
   const arena = $('arena'), host = $('gamehost'), dialog = $('dialog'), hudEl = $('hud');
   const touchDevice = matchMedia('(any-pointer:coarse)'), reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -40,7 +40,7 @@
   let stats = R.baseStats(), owned = {}, bounties = [], run = null, rng = Math.random, perkChoices = [];
   let feedbackTime = 0, noticeTime = 0, bannerTime = 0, calloutTime = 0, heartbeat = 0, treeSnowAt = Infinity, treePaid = false;
   let mouseHeld = false, locked = false, expectUnlock = false, bot = null, hintsShown = {};
-  let frameAverage = 16, frameSamples = 0, qualityLevel = 'high';
+  let governor = null, qualityLevel = 'high', fireBuffer = 0, dashBuffer = 0, toppingUp = false, viewW = 1, viewH = 1;
   // Per-run tuning and the current wave's twist.
   let tune = R.DIFFICULTY.classic, tuneId = 'classic', mutator = null, lastMutator = '', congaExit = null, waveWorth = 1;
   let goldPending = 0, goldTrigger = 0, goldTimer = 0, blitzGold = 0, darkness = 0, rampaging = false;
@@ -48,7 +48,7 @@
   const padAiming = () => performance.now() - gamepad.used < 4000;
   const keys = new Set(), shots = [], powerups = [], buffs = {cocoa: 0, double: 0};
   const sight = new T.Vector2(0, 0), sightRay = new T.Raycaster(), velocity = new T.Vector3(), dashDir = new T.Vector3();
-  const v1 = new T.Vector3(), v2 = new T.Vector3(), v3 = new T.Vector3();
+  const v1 = new T.Vector3(), v2 = new T.Vector3(), v3 = new T.Vector3(), muzzleAt = new T.Vector3();
   const flash = [1, 1, 1, 0], dashStruck = new Set();
 
   // ---------- Dialogs and menus ----------
@@ -110,7 +110,8 @@
   function applyQuality() {
     if (!world) return;
     qualityLevel = settings.quality === 'auto' ? (touchDevice.matches ? 'medium' : 'high') : settings.quality;
-    world.setQuality(qualityLevel); frameSamples = 0; frameAverage = 16;
+    world.setResolution(1); world.setQuality(qualityLevel);
+    governor = settings.quality === 'auto' ? R.createGovernor(qualityLevel) : null;
   }
   function refreshMenu() {
     for (const button of document.querySelectorAll('.mode')) {
@@ -133,7 +134,8 @@
   refreshMenu();
 
   // ---------- Heads-up display ----------
-  function display(id, value) { const el = $(id); if (el.textContent !== value) el.textContent = value; }
+  const shown = {};
+  function display(id, value) { if (shown[id] === value) return; shown[id] = value; $(id).textContent = value; }
   function note(message, duration = 1.6, priority = false) {
     if (noticeTime > 0 && !priority) return;
     if (priority) noticeTime = duration;
@@ -145,10 +147,11 @@
     el.className = 'show ' + kind; void el.offsetWidth; el.classList.add('animate'); bannerTime = duration;
   }
   function callout(text, kind = '') {
-    const el = $('callout'); el.textContent = text; el.className = kind; void el.offsetWidth; el.classList.add('pop'); calloutTime = 1.1;
+    // Swapping between two identical animations restarts it without forcing a layout mid-frame.
+    const el = $('callout'); el.textContent = text; el.className = kind + ((calloutFlip = !calloutFlip) ? ' pop' : ' pop2'); calloutTime = 1.1;
   }
   const popupPool = Array.from({length: 14}, () => { const el = document.createElement('span'); $('popups').append(el); return el; });
-  let popupCursor = 0;
+  let popupCursor = 0, calloutFlip = false;
   const recentPopups = [];
   function popup(at, text, kind = '') {
     v1.copy(at).project(world.camera);
@@ -159,8 +162,8 @@
     while (recentPopups.length && now - recentPopups[0].t > 650) recentPopups.shift();
     for (const other of recentPopups) if (Math.abs(other.x - x) < 10 && Math.abs(other.y - y) < 5) y = other.y - 5.5;
     recentPopups.push({x, y, t: now});
-    el.textContent = text; el.className = kind; el.style.left = x + '%'; el.style.top = y + '%';
-    void el.offsetWidth; el.classList.add('rise');
+    el.textContent = text; el.style.left = x + '%'; el.style.top = y + '%';
+    el.className = kind + ((el.flip = !el.flip) ? ' rise' : ' rise2');
   }
   const markerPool = Array.from({length: 10}, () => { const el = document.createElement('span'); el.hidden = true; $('markers').append(el); return el; });
   function placeMarker(el, at, lift, kind, text) {
@@ -172,8 +175,12 @@
       const k = Math.min(.9 / Math.max(.001, Math.abs(ex)), .8 / Math.max(.001, Math.abs(ey)));
       x = ex * k; y = ey * k; el.style.setProperty('--turn', (Math.PI / 2 - a) + 'rad');
     }
-    el.hidden = false; el.className = kind + (edge ? ' edge' : ''); if (el.textContent !== text) el.textContent = text;
-    el.style.left = (x + 1) * 50 + '%'; el.style.top = (1 - y) * 50 + '%';
+    const cls = kind + (edge ? ' edge' : '');
+    if (el.hidden) el.hidden = false;
+    if (el.cls !== cls) el.className = el.cls = cls;
+    if (el.label !== text) el.textContent = el.label = text;
+    // Positioned with a transform so a screen full of markers never triggers layout.
+    el.style.translate = ((x + 1) * .5 * viewW).toFixed(1) + 'px ' + ((1 - y) * .5 * viewH).toFixed(1) + 'px';
   }
   function drawMarkers() {
     let used = 0;
@@ -187,8 +194,9 @@
     }
     for (const p of presents.list) if (p.state === 'dropped' && used < markerPool.length) placeMarker(next(), p.group.position, 1.1, 'gift', '◆');
     if (world.dog.available && used < markerPool.length) placeMarker(next(), world.dog.parcel.position, .9, 'gift', '✚');
-    for (; used < markerPool.length; used++) markerPool[used].hidden = true;
+    for (; used < markerPool.length; used++) if (!markerPool[used].hidden) markerPool[used].hidden = true;
   }
+  new ResizeObserver(entries => { const box = entries[0].contentRect; viewW = box.width || 1; viewH = box.height || 1; }).observe(host);
   const radar = $('radar'), rc = radar.getContext('2d');
   function drawRadar() {
     const size = radar.width, half = size / 2, reach = 19, k = half / reach, p = world.robot.position;
@@ -237,14 +245,15 @@
     }));
   }
   function hud() {
-    display('points', score.toLocaleString());
+    if (shown.score !== score) { shown.score = score; display('points', score.toLocaleString()); }
     const mult = R.comboMultiplier(combo) * (buffs.double > 0 ? 2 : 1), left = comboEnds - elapsed, comboEl = $('combo');
     const showCombo = combo > 0 && left > 0;
-    comboEl.hidden = !showCombo;
+    if (comboEl.hidden === showCombo) comboEl.hidden = !showCombo;
     if (showCombo) {
       display('chain-label', '×' + mult); display('chain-count', combo + ' tag' + (combo > 1 ? 's' : ''));
       $('chain-time').style.transform = 'scaleX(' + clamp(left / comboSpan(), 0, 1) + ')';
-      comboEl.dataset.tier = String(Math.min(4, Math.floor(mult / 2)));
+      const tier = String(Math.min(4, Math.floor(mult / 2)));
+      if (shown.tier !== tier) comboEl.dataset.tier = shown.tier = tier;
     }
     if (gameMode === 'blitz') {
       const sec = Math.max(0, Math.ceil(remaining));
@@ -256,20 +265,23 @@
     }
     presents.list.forEach((p, i) => { const cls = p.state === 'stolen' ? 'gone' : p.state === 'carried' ? 'taken' : p.state === 'dropped' ? 'loose' : ''; if (giftIcons[i].className !== cls) giftIcons[i].className = cls; });
     const b = squad.boss;
-    $('boss').hidden = !(b.alive && b.state !== 'pop');
-    if (b.alive) $('boss-bar').style.transform = 'scaleX(' + clamp(b.hp / b.maxHp, 0, 1) + ')';
+    const bossShown = b.alive && b.state !== 'pop', bossHp = b.alive ? clamp(b.hp / b.maxHp, 0, 1) : 0;
+    if (shown.boss !== bossShown) $('boss').hidden = !(shown.boss = bossShown);
+    if (b.alive && shown.bossHp !== bossHp) { shown.bossHp = bossHp; $('boss-bar').style.transform = 'scaleX(' + bossHp + ')'; }
     const def = blasters[weapon];
     display('weapon-name', frostReady ? 'Frost blast ready' : def.name);
     display('ammo', weapon === 'peppermint' ? (reloadTime > 0 ? '···' : buffs.cocoa > 0 ? '∞' : mag + ' / ' + stats.mag) : String(ammo[weapon] || 0));
     $('weapon-switch').classList.toggle('charged', frostReady);
-    $('weapon-switch').disabled = ownedWeapons().length < 2;
+    let carried = 0;
+    for (const id in ammo) if (ammo[id] > 0) carried++;
+    $('weapon-switch').disabled = !carried;
     $('dash').disabled = dashCooldown > 0;
     display('dash-state', dashCooldown > 0 ? dashCooldown.toFixed(1) + 's' : (touchDevice.matches ? 'Ready' : 'Shift'));
     let buffText = '';
     for (const id in buffs) if (buffs[id] > 0) buffText += buffInfo[id].icon + ' ' + Math.ceil(buffs[id]) + 's  ';
     display('buffs', buffText.trim());
     const sightEl = $('sight');
-    sightEl.style.left = (sight.x + 1) * 50 + '%'; sightEl.style.top = (1 - sight.y) * 50 + '%';
+    if (shown.sightX !== sight.x || shown.sightY !== sight.y) { shown.sightX = sight.x; shown.sightY = sight.y; sightEl.style.left = (sight.x + 1) * 50 + '%'; sightEl.style.top = (1 - sight.y) * 50 + '%'; }
     sightEl.classList.toggle('tagged', sightFlash > 0); sightEl.classList.toggle('firing', kick > .25); sightEl.classList.toggle('reloading', reloadTime > 0);
     hudEl.classList.toggle('snowed', snowedTime > 0); hudEl.classList.toggle('danger', !!snowballs.threatens(world.robot.position, .1));
     hudEl.classList.toggle('panic', gameMode === 'heist' && presents.remaining <= 2 && mode === 'active');
@@ -303,7 +315,7 @@
     host.onpointerdown = e => {
       if (touch.begin(e, false)) return;
       if (e.pointerType === 'touch' || e.pointerType === 'pen' || mode !== 'active') return;
-      if (e.button === 0) { if (!locked) { setSight(e.clientX, e.clientY); capturePointer(); } mouseHeld = true; }
+      if (e.button === 0) { if (!locked) { setSight(e.clientX, e.clientY); capturePointer(); } mouseHeld = true; fireBuffer = .15; }
       if (e.button === 2) dash();
     };
     host.onpointermove = e => {
@@ -329,6 +341,7 @@
     keys.add(e.code);
     if (e.repeat) return;
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') dash();
+    if (e.code === 'Space' || e.code === 'KeyF' || e.code === 'Enter') fireBuffer = .15;
     // preventDefault stops the same Escape press from also dismissing the pause dialog it opens.
     if (e.code === 'Escape' || e.code === 'KeyP') { e.preventDefault(); pause(); }
     if (e.code === 'KeyR') reload();
@@ -351,7 +364,10 @@
     return world.obstacles.some(o => Math.abs(o.x - x) < o.w / 2 + r && Math.abs(o.z - z) < o.d / 2 + r);
   }
   function dash() {
-    if (mode !== 'active' || dashCooldown > 0) return;
+    if (mode !== 'active') return;
+    // A dash asked for a moment too early still happens the instant it is ready.
+    if (dashCooldown > 0) { dashBuffer = .2; return; }
+    dashBuffer = 0;
     const input = moveInput(), fx_ = Math.sin(yaw), fz = Math.cos(yaw);
     dashDir.set(fx_ * input.y - fz * input.x, 0, fz * input.y + fx_ * input.x);
     if (dashDir.lengthSq() < .04) dashDir.set(fx_, 0, fz);
@@ -384,6 +400,8 @@
         if (!squad.targetable(e) || dashStruck.has(e) || e.y > 1 || Math.hypot(e.x - p.x, e.z - p.z) > .95 + e.radius) continue;
         dashStruck.add(e);
         tag(e, {weapon: 'butt', point: e.center, dirX: dashDir.x, dirZ: dashDir.z, distance: 0, headbutt: true, volley: {tags: 0}});
+        // A dash that connects is ready again almost at once, so headbutts chain through a crowd.
+        dashCooldown = Math.min(dashCooldown, .35); hint('chain', 'Headbutt! A dash that connects recharges at once. Chain them', 3.2);
       }
     }
     const oldX = p.x, oldZ = p.z;
@@ -412,7 +430,7 @@
       const t = k / 8, x = p.x + (-fx_ * back + rx * side) * t, z = p.z + (-fz * back + rz * side) * t, y = 1.7 + (height - 1.7) * t;
       if (world.obstacles.some(o => o.w >= 1.5 && o.height > y - .1 && Math.abs(o.x - x) < o.w / 2 + .2 && Math.abs(o.z - z) < o.d / 2 + .2)) { allowed = Math.max(.25, (k - 1) / 8); break; }
     }
-    camPull = snap || allowed < camPull ? allowed : damp(camPull, allowed, 5, dt);
+    camPull = snap ? allowed : damp(camPull, allowed, allowed < camPull ? 24 : 5, dt);
     const intro = snap ? 0 : Math.max(0, introTime) / 1.6, lift = intro * intro;
     v1.set(p.x + (-fx_ * back + rx * side) * camPull * (1 + lift * 1.6), height + (1 - camPull) * .5 + lift * 5.5, p.z + (-fz * back + rz * side) * camPull * (1 + lift * 1.6));
     v2.set(p.x + fx_ * 7 + rx * .14, 1.5 + Math.tan(pitch) * (back + 7) * (1 - lift), p.z + fz * 7 + rz * .14);
@@ -432,7 +450,7 @@
   }
 
   // ---------- Blasters and projectiles ----------
-  const shotGeometry = new T.IcosahedronGeometry(.085, 1), shotMaterials = {}, shotPool = [];
+  const shotGeometry = new T.IcosahedronGeometry(.085, 1), shotMaterials = {}, shotPool = [], shotPath = new T.Line3();
   function shotMesh(key, hex) {
     if (!shotMaterials[key]) shotMaterials[key] = new T.MeshBasicMaterial({color: new T.Color(hex).multiplyScalar(2.6)});
     const mesh = shotPool.pop() || new T.Mesh(shotGeometry, shotMaterials[key]);
@@ -454,7 +472,7 @@
   $('weapon-switch').onclick = () => cycle(1);
   function reload() {
     if (mode !== 'active' || weapon !== 'peppermint' || mag >= stats.mag || reloadTime > 0) return;
-    reloadTime = .75; audio.cue('reload');
+    reloadTime = .75; toppingUp = false; audio.cue('reload');
   }
   // Finds the elf nearest the aim line and returns a direction that leads it.
   function assist(origin, direction, speed, cone) {
@@ -472,7 +490,9 @@
     return squad.aimPoint(best, flight, v1).sub(origin).normalize().clone();
   }
   function fire(tap = false) {
-    if (mode !== 'active' || cooldown > 0 || reloadTime > 0) return false;
+    if (mode !== 'active' || cooldown > 0) return false;
+    // Pulling the trigger interrupts an idle top-up; only an empty magazine makes you wait.
+    if (reloadTime > 0) { if (!toppingUp || mag <= 0) return false; reloadTime = 0; }
     const def = blasters[weapon], rush = buffs.cocoa > 0;
     if (weapon === 'peppermint' && mag <= 0 && !rush) { reload(); return false; }
     const camera = world.camera, hunter = world.hunter;
@@ -483,9 +503,9 @@
     const cone = (touchDevice.matches || tap ? .15 : padAiming() ? .12 : locked ? .055 : .085) * stats.assist;
     const helped = assist(origin, direction, speed, cone);
     if (helped) direction = helped;
-    hunter.pointGun(origin.clone().addScaledVector(direction, 12));
-    const muzzle = hunter.muzzle.getWorldPosition(new T.Vector3());
-    const depth = Math.max(.1, muzzle.clone().sub(origin).dot(direction));
+    hunter.pointGun(v1.copy(origin).addScaledVector(direction, 12));
+    const muzzle = hunter.muzzle.getWorldPosition(muzzleAt);
+    const depth = Math.max(.1, v1.copy(muzzle).sub(origin).dot(direction));
     const launch = origin.clone().addScaledVector(direction, depth), offset = muzzle.clone().sub(launch);
     const volley = {tags: 0, hit: false};
     run.shots++; kick = 1;
@@ -533,10 +553,10 @@
       if (!reducedMotion.matches) fx.trail(p, s.color, s.blast ? .2 : .09, s.blast ? .22 : .12);
       let done = false, bounced = false;
       // Elves first: a shot is a segment against each elf's upright capsule.
-      const segment = new T.Line3(before, p);
+      shotPath.start.copy(before); shotPath.end.copy(p);
       for (const e of squad.active) {
         if (!squad.targetable(e) || s.struck.has(e)) continue;
-        segment.closestPointToPoint(e.center, true, close);
+        shotPath.closestPointToPoint(e.center, true, close);
         const dy = clamp(close.y, e.center.y - e.half, e.center.y + e.half) - close.y, flat = Math.hypot(close.x - e.center.x, close.z - e.center.z);
         const d = Math.hypot(flat, dy);
         if (d < e.radius + (s.blast ? .25 : .08)) {
@@ -646,6 +666,14 @@
       if (d < .9 || pw.age > 14) { world.scene.remove(pw.sprite); powerups.splice(i, 1); }
     }
   }
+  // Hit-stop sells a tag, but a string of them reads as stutter: one freeze per flurry.
+  let lastFreeze = 0;
+  const chip = {total: 0, at: -1};
+  function freezeFrame(seconds, always = false) {
+    const now = performance.now();
+    if (!always && now - lastFreeze < 260) return;
+    lastFreeze = now; hitStop = Math.max(hitStop, seconds);
+  }
   // Every successful hit runs through here: damage, combo, bonuses and all the juice.
   function tag(e, info) {
     const atExit = !!e.carrying && !e.isBoss && (e.state === 'leave' || Math.hypot(e.x - e.exit.nav.x, e.z - e.exit.nav.z) < 2.4);
@@ -656,10 +684,12 @@
     sightFlash = .18;
     if (!result.killed) {
       const mult = R.comboMultiplier(combo) * (buffs.double > 0 ? 2 : 1);
-      addScore(25 * mult, at, e.isBoss ? '+' + 25 * mult : '●'.repeat(e.hp) + '○'.repeat(e.def.hp - e.hp), 'small');
+      // Chip damage on Jingles is totted up into one popup a beat, not a column of them.
+      if (e.isBoss) { score += 25 * mult; chip.total += 25 * mult; if (elapsed - chip.at > .32) { popup(at, '+' + chip.total, 'small'); chip.total = 0; chip.at = elapsed; } }
+      else addScore(25 * mult, at, '●'.repeat(e.hp) + '○'.repeat(e.def.hp - e.hp), 'small');
       if (combo > 0) comboEnds = Math.max(comboEnds, elapsed + 2.2 * stats.comboWindow);
       fx.stuffing(info.point, 8, .7); fx.sparks(info.point, 5, 0xfff0c0, 3, .07, .25);
-      audio.cue(e.isBoss ? 'bosshit' : 'hit', at); trauma = Math.min(1, trauma + .1); hitStop = Math.max(hitStop, .02);
+      audio.cue(e.isBoss ? 'bosshit' : 'hit', at); trauma = Math.min(1, trauma + .1); if (e.isBoss) freezeFrame(.02);
       return;
     }
     combo++; comboEnds = elapsed + comboSpan(); run.tags++; run.bestCombo = Math.max(run.bestCombo, combo);
@@ -688,7 +718,7 @@
     fx.stuffing(at, e.isBoss ? 60 : touchDevice.matches ? 16 : 26, e.isBoss ? 1.6 : 1); fx.confetti(at, e.isBoss ? 50 : 10, e.isBoss ? 1.5 : 1);
     fx.flash(at, e.isBoss ? 2.2 : .6, 0xfff0c0, .1); fx.ring(at, 0xffe8a3, e.isBoss ? 4 : 1.3, .35, false);
     audio.cue('pop', at); audio.cue('yelp', at); audio.cue('tag', null, Math.min(10, combo - 1));
-    trauma = Math.min(1, trauma + (e.isBoss ? .9 : .22)); hitStop = Math.max(hitStop, e.isBoss ? .12 : .035);
+    trauma = Math.min(1, trauma + (e.isBoss ? .9 : .22)); freezeFrame(e.isBoss ? .12 : .035, e.isBoss);
     if (result.carried) hint('return', touchDevice.matches ? 'Drive over the dropped present to send it home' : 'Run over the dropped present to send it home');
     if (e.isBoss) bossDown(at);
     else if (e.type === 'gold') {
@@ -730,7 +760,15 @@
     }
     for (const present of presents.list) {
       if (present.state !== 'dropped' || present.t < .25) continue;
-      if (Math.hypot(p.x - present.x, p.z - present.z) > 1.05 * stats.magnet) continue;
+      const dx = p.x - present.x, dz = p.z - present.z, d = Math.hypot(dx, dz);
+      if (d > 1.05 * stats.magnet) {
+        // Close enough and the present skids over to him, so a save never turns into pixel-hunting.
+        if (d < 2.7 * Math.sqrt(stats.magnet)) {
+          const pull = Math.min(d, 5 * dt), x = present.x + dx / d * pull, z = present.z + dz / d * pull;
+          if (!nav.isBlocked(x, z)) { present.x = present.group.position.x = x; present.z = present.group.position.z = z; }
+        }
+        continue;
+      }
       presents.sendHome(present); run.returns++;
       const points = 150 * R.comboMultiplier(combo) * (buffs.double > 0 ? 2 : 1);
       addScore(points, present.group.position, 'RETURNED +' + points, 'bonus'); audio.cue('returned');
@@ -780,7 +818,7 @@
     return choices[Math.floor(rng() * choices.length)];
   }
   function startWave(n) {
-    wave = n; spec = R.waveSpec(n); queue = R.waveQueue(spec, rng); phase = 'countdown'; phaseTime = n === 1 ? 3.2 : 2.6; waveLost = 0;
+    wave = n; spec = R.waveSpec(n); queue = R.waveQueue(spec, rng); phase = 'countdown'; phaseTime = n === 1 ? 3.2 : 2.2; waveLost = 0;
     mutator = R.pickMutator(n, rng, lastMutator);
     if (mutator) lastMutator = mutator.id;
     const twist = mutator ? mutator.id : '';
@@ -799,7 +837,7 @@
     if (fresh) note(fresh, 4, true);
   }
   function waveCleared() {
-    phase = 'cleared'; phaseTime = 2;
+    phase = 'cleared'; phaseTime = 1.6;
     const flawless = waveLost === 0, bonus = 250 * wave + (flawless ? 500 : 0) + presents.remaining * 50 + (mutator ? 300 : 0);
     score += bonus; run.waves = wave; if (flawless) run.flawless++;
     banner('Wave ' + wave + ' clear', (flawless ? 'Flawless! ' : '') + 'Bonus +' + bonus.toLocaleString(), 2, 'gold'); audio.cue('clear');
@@ -891,6 +929,8 @@
     if (calloutTime > 0) { calloutTime -= dt; if (calloutTime <= 0) $('callout').className = ''; }
     for (const id in buffs) buffs[id] = Math.max(0, buffs[id] - dt);
     if (reloadTime > 0) { reloadTime -= dt; if (reloadTime <= 0) { reloadTime = 0; mag = stats.mag; audio.cue('latch'); } }
+    // A quiet moment tops the peppermint blaster up, so the next fight starts with a full magazine.
+    else if (mode === 'active' && cooldown < -1.3 && weapon === 'peppermint' && mag < stats.mag) { reload(); toppingUp = true; }
     // A combo only runs down while there is something to shoot, so it carries between waves.
     if (combo > 0 && squad.count === 0) comboEnds += dt;
     if (combo > 0 && elapsed > comboEnds) { if (combo >= 6) audio.cue('combobreak'); combo = 0; }
@@ -904,8 +944,11 @@
     if (Math.abs(gloom - darkness) > .002) { darkness = damp(darkness, gloom, 2.2, dt); world.setDark(darkness); squad.glow.value = .3 + 1.5 * darkness; }
     if (mode === 'active') {
       movePlayer(dt); collect(dt);
-      const wantFire = bot ? bot.fire : mouseHeld || keys.has('Space') || keys.has('KeyF') || keys.has('Enter') || touch.firing || gamepad.fire || autoAim();
-      if (wantFire) fire();
+      // A click lands even when it falls between two frames or a hair before the blaster has cycled.
+      fireBuffer = Math.max(0, fireBuffer - dt);
+      const wantFire = bot ? bot.fire : fireBuffer > 0 || mouseHeld || keys.has('Space') || keys.has('KeyF') || keys.has('Enter') || touch.firing || gamepad.fire || autoAim();
+      if (wantFire && fire()) fireBuffer = 0;
+      if (dashBuffer > 0 && (dashBuffer -= dt) > 0 && dashCooldown <= 0) dash();
       if (bot && bot.dash) { bot.dash = false; dash(); }
       director(dt);
       if (gameMode === 'blitz') {
@@ -936,13 +979,13 @@
     sightRay.setFromCamera(sight, world.camera);
     return !!assist(sightRay.ray.origin, sightRay.ray.direction, blasters[weapon].speed, .1);
   }
-  function adaptQuality(real) {
-    if (settings.quality !== 'auto' || playtest) return;
-    frameAverage += (real * 1000 - frameAverage) * .05;
-    if (++frameSamples < 150) return;
-    if (frameAverage > 27 && qualityLevel !== 'low') {
-      qualityLevel = qualityLevel === 'high' ? 'medium' : 'low'; world.setQuality(qualityLevel); frameSamples = 0; frameAverage = 16;
-    }
+  // Auto quality: the governor floats the resolution to hold the frame rate and only then gives up effects.
+  function adaptQuality(ms, forced = false) {
+    if (!governor || (playtest && !forced)) return;
+    const change = governor.frame(ms);
+    if (!change) return;
+    if (change.level !== qualityLevel) { qualityLevel = change.level; world.setQuality(qualityLevel); }
+    world.setResolution(change.scale);
   }
   function draw() {
     hud(); drawMarkers(); drawRadar();
@@ -953,7 +996,7 @@
   let drawDelta = .016;
   function frame(now) {
     runFrame = requestAnimationFrame(frame);
-    const real = Math.min(.1, Math.max(0, (now - lastFrame) / 1000)); lastFrame = now;
+    const gap = now - lastFrame, real = Math.min(.1, Math.max(0, gap / 1000)); lastFrame = now;
     if (playtest && bot) return;
     if (mode === 'active' || mode === 'ending') {
       let scale = mode === 'ending' ? .3 : 1;
@@ -963,7 +1006,7 @@
       let left = real * scale;
       while (left > .00001 && (mode === 'active' || mode === 'ending')) { const step = Math.min(left, 1 / 60); simulate(step); left -= step; }
       if (mode === 'ending' && (endTimer -= real) <= 0) { finish(); return; }
-      adaptQuality(real);
+      adaptQuality(gap);
     } else { clock += real; drawDelta = real; cameraStep(real); }
     draw();
   }
@@ -980,7 +1023,7 @@
         world = createWorld(host); nav = createNavGrid(world.bounds, world.obstacles, {cell: .5, radius: .3});
         fx = createFX(T, world.scene); snowballs = createSnowballs(T, world.scene, 7); presents = createPresents(T, world, nav);
         squad = createElfSquad(T, world, nav, presents, snowballs, fx, audio, hooks);
-        buildPowerSprites(); buildGiftIcons(); bindCanvas(world.renderer.domElement); applyQuality();
+        buildPowerSprites(); buildGiftIcons(); bindCanvas(world.renderer.domElement); applyQuality(); warmUp();
       }
     } catch (err) {
       audio.transport(false); mode = 'menu'; arena.classList.remove('playing'); host.replaceChildren(); world = null;
@@ -991,6 +1034,15 @@
     lastFrame = performance.now(); cancelAnimationFrame(runFrame); runFrame = requestAnimationFrame(frame);
     if (!touchDevice.matches && matchMedia('(max-width:600px)').matches) arena.scrollIntoView({block: 'start'});
   }
+  // Compile every shader the run can need while the mission is still loading.
+  function warmUp() {
+    const extras = Object.keys(powerSprites).map(kind => new T.Sprite(powerSprites[kind]));
+    const rounds = Object.keys(blasters).map(id => shotMesh(id, blasters[id].color)).concat(shotMesh('frost', 0x8fe8ff));
+    for (const sprite of extras) world.scene.add(sprite);
+    world.resize(); cameraStep(0, true); world.warm();
+    for (const sprite of extras) world.scene.remove(sprite);
+    for (const mesh of rounds) { world.scene.remove(mesh); shotPool.push(mesh); }
+  }
   function resetRun() {
     const seed = (Date.now() ^ (Math.random() * 1e9)) >>> 0;
     rng = playtest && window.__seed ? R.mulberry(window.__seed) : R.mulberry(seed);
@@ -1000,12 +1052,12 @@
     powerups.length = 0; buffs.cocoa = buffs.double = 0;
     stats = R.baseStats(); owned = {}; hintsShown = {};
     tuneId = settings.difficulty; tune = R.DIFFICULTY[tuneId]; mutator = null; lastMutator = ''; congaExit = null; waveWorth = 1;
-    goldPending = blitzGold = 0; rampaging = false; darkness = 0; world.setDark(0); squad.glow.value = .3; recentPopups.length = 0;
+    goldPending = blitzGold = 0; rampaging = false; chip.total = 0; chip.at = -1; darkness = 0; world.setDark(0); squad.glow.value = .3; recentPopups.length = 0;
     run = {shots: 0, hits: 0, tags: 0, airTags: 0, longShots: 0, saves: 0, shatters: 0, headbutts: 0, multis: 0, returns: 0, dodges: 0, treeLit: 0, bestCombo: 0, bestMult: 1,
       stolen: 0, snowed: 0, bossDown: 0, waves: 0, flawless: 0, gifts: 0, powerups: 0, pickups: 0, frostBlasts: 0, bounties: 0, golds: 0, clutches: 0, rampages: 0, perks: [], time: 0, saved: false, tooted: false};
     bounties = R.pickBounties(rng).map(b => Object.assign({done: false}, b)); renderBounties();
     elapsed = 0; score = combo = comboEnds = tagsSinceFrost = killsSinceDrop = 0; frostReady = false; treeSnowAt = Infinity; treePaid = false;
-    trauma = hitStop = slowmo = dashTime = dashCooldown = snowedTime = kick = cooldown = reloadTime = feedbackTime = noticeTime = 0; flash[3] = 0;
+    trauma = hitStop = slowmo = dashTime = dashCooldown = snowedTime = kick = cooldown = reloadTime = feedbackTime = noticeTime = fireBuffer = dashBuffer = 0; flash[3] = 0;
     ammo = {}; mag = stats.mag; equip('peppermint');
     for (const pad of world.pickups) { pad.base.visible = true; pad.respawn = 0; }
     if (gameMode === 'blitz') { ammo.jingle = 70; equip('jingle'); world.pickups.find(pad => pad.type === 'jingle').base.visible = false; world.pickups.find(pad => pad.type === 'jingle').respawn = 14; }
@@ -1126,6 +1178,7 @@
       aim(nextYaw, nextPitch) { yaw = nextYaw; pitch = clamp(nextPitch, -.55, .95); },
       step(seconds) { let left = seconds; while (left > .00001 && (mode === 'active' || mode === 'ending')) { const dt = Math.min(left, 1 / 60); simulate(dt); left -= dt; if (mode === 'ending' && (endTimer -= dt / .3) <= 0) finish(); } },
       choosePerk, draw, pause, resume, start, finish, end,
+      adapt(ms) { adaptQuality(ms, true); return {level: qualityLevel, width: world.renderer.domElement.width, post: world.post.enabled}; },
       grant(kind) { if (kind === 'frost') grantFrost(''); else if (blasters[kind]) { ammo[kind] = 99; equip(kind); } else spawnPower(world.robot.position, kind); },
       fire, dash, tag
     };
