@@ -73,7 +73,16 @@ Click the room to capture the mouse. Without mouse capture the view follows the 
 
 A gamepad works too: left stick moves, right stick aims, RT fires, A, B or LT dashes, the bumpers switch blaster, X reloads and Start pauses. Pick upgrades with X, Y and B.
 
-On a touchscreen, the left pad moves and strafes, dragging the room aims, and tapping an elf shoots it. Hold FIRE and drag for sustained fire. Auto-fire is on by default and can be turned off in Settings.
+On a touchscreen:
+
+- **Move**: put your left thumb down anywhere in the lower left. The stick appears under it and follows a thumb that slides past its rim.
+- **Aim**: drag the right side of the screen. Slow drags aim finely; a quick flick turns further.
+- **Shoot**: the sight locks on to an elf near it and turns gold, and auto-fire shoots it. A finger that lands on an elf shoots it straight away. Hold FIRE and drag for anything else, such as the Christmas tree.
+- **Turn round**: tap an arrow at the screen edge to swing the view to that thief, dropped present or parcel.
+- **Dash** sits beside FIRE and drains like a clock face while it recharges.
+- Phones that support it buzz on tags, headbutts, hits and stolen presents.
+
+Auto-fire, the aim magnet and vibration can each be turned off in Settings.
 
 Clicks and dashes are buffered: one pressed a hair early, or between two frames, still happens.
 

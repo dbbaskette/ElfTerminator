@@ -12,10 +12,23 @@
     get(key, fallback) { try { const v = localStorage.getItem('krampus2-' + key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; } },
     set(key, value) { try { localStorage.setItem('krampus2-' + key, JSON.stringify(value)); } catch { /* Private mode. */ } }
   };
-  const settings = Object.assign({sound: true, music: .6, sfx: .85, sensitivity: 1, invertY: false, quality: 'auto', autofire: true, shake: true, difficulty: 'classic'}, store.get('settings', {}));
+  const settings = Object.assign({sound: true, music: .6, sfx: .85, sensitivity: 1, invertY: false, quality: 'auto', autofire: true, magnet: true, vibrate: true, shake: true, difficulty: 'classic'}, store.get('settings', {}));
   if (!R.DIFFICULTY[settings.difficulty]) settings.difficulty = 'classic';
   const saveSettings = () => store.set('settings', settings);
   const audio = createArcadeAudio($('score-music'));
+  // Every sound goes through here, so a phone can also feel the big moments.
+  const haptics = {hit: 6, bosshit: 8, pop: 14, butt: 22, dash: 9, grab: 18, stolen: [45, 35, 45], snowed: 70, explosion: 26, frostblast: 24, powerup: 16, equip: 16,
+    bossdown: [40, 40, 90], clutch: [12, 25, 12], rampage: [18, 30, 18, 30, 40], jackpot: [20, 30, 20, 30, 20], loss: [90, 60, 180]};
+  let buzzAt = 0;
+  function cue(id, at, extra) {
+    audio.cue(id, at, extra);
+    const pattern = haptics[id];
+    if (!pattern || !settings.vibrate || !touchDevice.matches || bot || !navigator.vibrate) return;
+    const now = performance.now();
+    if (typeof pattern === 'number' && pattern < 20 && now - buzzAt < 70) return;
+    buzzAt = now;
+    try { navigator.vibrate(pattern); } catch { /* Vibration is a nicety. */ }
+  }
   audio.setLevels(settings.music, settings.sfx);
 
   const blasters = {
@@ -47,7 +60,10 @@
   const gamepad = {x: 0, y: 0, fire: false, used: -1e9, held: {}, last: 0, running: false};
   const padAiming = () => performance.now() - gamepad.used < 4000;
   const keys = new Set(), shots = [], powerups = [], buffs = {cocoa: 0, double: 0};
-  const sight = new T.Vector2(0, 0), sightRay = new T.Raycaster(), velocity = new T.Vector3(), dashDir = new T.Vector3();
+  let magnetTarget = null, steerTo = null, perksOpened = 0;
+  // The aim magnet is for thumbs: a touch laptop played with a mouse or keys does without it.
+  let thumbs = touchDevice.matches && !matchMedia('(pointer:fine)').matches;
+  const magnetAt = new T.Vector3(), sight = new T.Vector2(0, 0), sightRay = new T.Raycaster(), velocity = new T.Vector3(), dashDir = new T.Vector3();
   const v1 = new T.Vector3(), v2 = new T.Vector3(), v3 = new T.Vector3(), muzzleAt = new T.Vector3();
   const flash = [1, 1, 1, 0], dashStruck = new Set();
 
@@ -59,7 +75,7 @@
     const buttons = dialog.querySelector('.dialog-actions'); buttons.replaceChildren();
     actions.forEach(([label, action], i) => {
       const btn = document.createElement('button'); btn.className = i ? 'secondary' : 'primary'; btn.textContent = label;
-      btn.onclick = () => { audio.unlock(); audio.cue('click'); action(btn); }; buttons.append(btn);
+      btn.onclick = () => { audio.unlock(); cue('click'); action(btn); }; buttons.append(btn);
     });
     dialogExit = onEscape || actions[0][1]; dialogOpened = performance.now(); dialog.showModal();
   }
@@ -70,7 +86,7 @@
     $('sound-icon').setAttribute('href', value ? '#volume' : '#muted'); $('sound').setAttribute('aria-pressed', String(value)); saveSettings();
   }
   setSound(settings.sound);
-  $('sound').onclick = () => { setSound(!settings.sound); audio.unlock(); audio.cue('click'); };
+  $('sound').onclick = () => { setSound(!settings.sound); audio.unlock(); cue('click'); };
   const fullButton = $('fullscreen');
   fullButton.onclick = async () => {
     try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
@@ -83,7 +99,7 @@
     const goal = '<p><b>Elves sneak in through the chimney and the little doors, grab a present and run for the exit.</b> Tag them to make them drop it, then drive over the dropped present to send it home. Lose every present and Christmas is cancelled.</p>';
     const tips = '<ul class="tips"><li><b>Combo:</b> quick tags build a multiplier up to ×8.</li><li><b>Snowballs:</b> leave the orange ring, or dash out at the last moment for a frost blast.</li><li><b>Dash</b> through elves to headbutt them.</li><li><b>Pads</b> hand out the Snowburst, Jingle repeater and Yule Log launcher.</li><li><b>Combos</b> carry between waves. At ×5 you go on a rampage.</li><li><b>Golden elves</b> steal nothing but pay a jackpot if you catch one.</li></ul>';
     if (touchDevice.matches) {
-      showDialog('How to play', goal + '<p>Left pad moves. Drag the right side to aim. Hold FIRE, or tap an elf to shoot it. Auto-fire shoots for you when an elf is in the sight.</p>' + tips, [['Got it', back]], back);
+      showDialog('How to play', goal + '<p>Put your left thumb down anywhere in the lower left to move: the stick appears under it. Drag the right side to aim. The sight locks on to an elf near it and auto-fire shoots for you, or tap an elf to shoot it straight away. Tap an arrow at the screen edge to swing round to that thief. Hold FIRE to shoot anything else.</p>' + tips, [['Got it', back]], back);
       return;
     }
     showDialog('How to play', goal + '<dl><div><dt>Move</dt><dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dd></div><div><dt>Aim</dt><dd><kbd>Mouse</kbd> or <kbd>← ↑ ↓ →</kbd></dd></div><div><dt>Fire</dt><dd><kbd>Click</kbd> or <kbd>Space</kbd></dd></div><div><dt>Dash / headbutt</dt><dd><kbd>Shift</kbd> or <kbd>Right click</kbd></dd></div><div><dt>Switch blaster</dt><dd><kbd>Q</kbd> <kbd>E</kbd> <kbd>1–4</kbd> <kbd>Wheel</kbd></dd></div><div><dt>Reload / pause</dt><dd><kbd>R</kbd> / <kbd>Esc</kbd></dd></div><div><dt>Gamepad</dt><dd><kbd>Sticks</kbd> <kbd>RT</kbd> fire <kbd>A</kbd> dash</dd></div></dl>' + tips, [['Got it', back]], back);
@@ -95,14 +111,16 @@
     const check = (id, label, value) => '<label class="setting"><span>' + label + '</span><input type="checkbox" id="' + id + '"' + (value ? ' checked' : '') + '></label>';
     const options = ['auto', 'high', 'medium', 'low'].map(q => '<option value="' + q + '"' + (settings.quality === q ? ' selected' : '') + '>' + q[0].toUpperCase() + q.slice(1) + '</option>').join('');
     showDialog('Settings', slider('set-music', 'Music', 0, 1, .05, settings.music) + slider('set-sfx', 'Effects', 0, 1, .05, settings.sfx) + slider('set-sens', 'Aim sensitivity', .3, 2.5, .05, settings.sensitivity) +
-      check('set-invert', 'Invert vertical aim', settings.invertY) + check('set-auto', 'Touch auto-fire', settings.autofire) + check('set-shake', 'Screen shake', settings.shake) +
+      check('set-invert', 'Invert vertical aim', settings.invertY) + check('set-auto', 'Touch auto-fire', settings.autofire) + check('set-magnet', 'Touch aim magnet', settings.magnet) + check('set-vibrate', 'Touch vibration', settings.vibrate) + check('set-shake', 'Screen shake', settings.shake) +
       '<label class="setting"><span>Graphics</span><select id="set-quality">' + options + '</select></label>', [['Done', back]], back);
     const bind = (id, apply) => { $(id).oninput = $(id).onchange = e => { apply(e.target); saveSettings(); }; };
     bind('set-music', el => { settings.music = Number(el.value); audio.setLevels(settings.music, settings.sfx); });
-    bind('set-sfx', el => { settings.sfx = Number(el.value); audio.setLevels(settings.music, settings.sfx); audio.unlock(); audio.cue('tick'); });
+    bind('set-sfx', el => { settings.sfx = Number(el.value); audio.setLevels(settings.music, settings.sfx); audio.unlock(); cue('tick'); });
     bind('set-sens', el => { settings.sensitivity = Number(el.value); });
     bind('set-invert', el => { settings.invertY = el.checked; });
     bind('set-auto', el => { settings.autofire = el.checked; });
+    bind('set-magnet', el => { settings.magnet = el.checked; });
+    bind('set-vibrate', el => { settings.vibrate = el.checked; if (el.checked && navigator.vibrate) navigator.vibrate(20); });
     bind('set-shake', el => { settings.shake = el.checked; });
     bind('set-quality', el => { settings.quality = el.value; applyQuality(); });
   }
@@ -125,11 +143,11 @@
     $('difficulty-label').textContent = level.label; $('difficulty').title = level.text; $('difficulty').dataset.level = settings.difficulty;
     $('intel-tags').textContent = (store.get('life', {tags: 0}).tags || 0).toLocaleString() + ' elves';
   }
-  for (const button of document.querySelectorAll('.mode')) button.onclick = () => { gameMode = button.dataset.mode; store.set('mode', gameMode); audio.unlock(); audio.cue('click'); refreshMenu(); };
+  for (const button of document.querySelectorAll('.mode')) button.onclick = () => { gameMode = button.dataset.mode; store.set('mode', gameMode); audio.unlock(); cue('click'); refreshMenu(); };
   $('difficulty').onclick = () => {
     const ids = Object.keys(R.DIFFICULTY);
     settings.difficulty = ids[(ids.indexOf(settings.difficulty) + 1) % ids.length]; saveSettings();
-    audio.unlock(); audio.cue('click'); refreshMenu();
+    audio.unlock(); cue('click'); refreshMenu();
   };
   refreshMenu();
 
@@ -173,9 +191,12 @@
     if (edge) {
       const a = Math.atan2(v2.z > 0 ? -Math.abs(v2.y) - .35 * v2.z : v2.y, v2.x), ex = Math.cos(a), ey = Math.sin(a);
       const k = Math.min(.9 / Math.max(.001, Math.abs(ex)), .8 / Math.max(.001, Math.abs(ey)));
-      x = ex * k; y = ey * k; el.style.setProperty('--turn', (Math.PI / 2 - a) + 'rad');
+      x = ex * k; y = ey * k;
+      // On a phone the arrows stay in the upper half, clear of the thumb controls, so they can be tapped.
+      if (touchDevice.matches) y = Math.max(y, .1); el.style.setProperty('--turn', (Math.PI / 2 - a) + 'rad');
     }
     const cls = kind + (edge ? ' edge' : '');
+    el.at = at;
     if (el.hidden) el.hidden = false;
     if (el.cls !== cls) el.className = el.cls = cls;
     if (el.label !== text) el.textContent = el.label = text;
@@ -277,12 +298,15 @@
     $('weapon-switch').disabled = !carried;
     $('dash').disabled = dashCooldown > 0;
     display('dash-state', dashCooldown > 0 ? dashCooldown.toFixed(1) + 's' : (touchDevice.matches ? 'Ready' : 'Shift'));
+    // The touch dash button drains and refills like a clock face.
+    const dashLeft = dashCooldown > 0 ? Math.ceil(dashCooldown / (1.5 * stats.dash) * 24) / 24 : 0;
+    if (shown.dashLeft !== dashLeft) { shown.dashLeft = dashLeft; const button = $('dash'); button.style.setProperty('--cd', dashLeft); button.classList.toggle('cooling', dashLeft > 0); }
     let buffText = '';
     for (const id in buffs) if (buffs[id] > 0) buffText += buffInfo[id].icon + ' ' + Math.ceil(buffs[id]) + 's  ';
     display('buffs', buffText.trim());
     const sightEl = $('sight');
     if (shown.sightX !== sight.x || shown.sightY !== sight.y) { shown.sightX = sight.x; shown.sightY = sight.y; sightEl.style.left = (sight.x + 1) * 50 + '%'; sightEl.style.top = (1 - sight.y) * 50 + '%'; }
-    sightEl.classList.toggle('tagged', sightFlash > 0); sightEl.classList.toggle('firing', kick > .25); sightEl.classList.toggle('reloading', reloadTime > 0);
+    sightEl.classList.toggle('tagged', sightFlash > 0); sightEl.classList.toggle('locked', !!magnetTarget); sightEl.classList.toggle('firing', kick > .25); sightEl.classList.toggle('reloading', reloadTime > 0);
     hudEl.classList.toggle('snowed', snowedTime > 0); hudEl.classList.toggle('danger', !!snowballs.threatens(world.robot.position, .1));
     hudEl.classList.toggle('panic', gameMode === 'heist' && presents.remaining <= 2 && mode === 'active');
     hudEl.classList.toggle('rampage', rampaging);
@@ -308,11 +332,21 @@
   function look(dx, dy) { yaw -= dx; pitch = clamp(pitch + dy, -.55, .95); }
   const touch = createTouchControls({
     host, pad: $('stick'), trigger: $('touch-fire'), active: () => mode === 'active',
-    look(dx, dy) { look(dx * settings.sensitivity, dy * settings.sensitivity * (settings.invertY ? -1 : 1)); sight.set(0, 0); },
-    fire(x, y) { if (x === undefined) return; setSight(x, y); fire(true); sight.set(0, 0); }
+    look(dx, dy) { steerTo = null; look(dx * settings.sensitivity, dy * settings.sensitivity * (settings.invertY ? -1 : 1)); sight.set(0, 0); },
+    fire(x, y) { if (x === undefined) return; setSight(x, y); fire(true); sight.set(0, 0); },
+    // A finger landing on or near an elf shoots it at once; elsewhere the touch just aims.
+    tap(x, y) {
+      setSight(x, y); sightRay.setFromCamera(sight, world.camera);
+      const near = assist(sightRay.ray.origin, sightRay.ray.direction, blasters[weapon].speed, .15 * stats.assist);
+      const shot = !!near && fire(true);
+      sight.set(0, 0);
+      return shot;
+    }
   });
+  for (const el of [$('stick'), $('touch-fire'), $('dash')]) el.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') thumbs = true; });
   function bindCanvas(canvas) {
     host.onpointerdown = e => {
+      thumbs = e.pointerType !== 'mouse';
       if (touch.begin(e, false)) return;
       if (e.pointerType === 'touch' || e.pointerType === 'pen' || mode !== 'active') return;
       if (e.button === 0) { if (!locked) { setSight(e.clientX, e.clientY); capturePointer(); } mouseHeld = true; fireBuffer = .15; }
@@ -326,7 +360,7 @@
     };
     host.oncontextmenu = e => e.preventDefault();
     host.addEventListener('wheel', e => { if (mode === 'active') { e.preventDefault(); cycle(e.deltaY > 0 ? 1 : -1); } }, {passive: false});
-    canvas.setAttribute('aria-label', touchDevice.matches ? '3D arena. Left pad moves, drag to aim, tap an elf or hold Fire to shoot.' : '3D arena. W A S D move, mouse or arrow keys aim, click or Space fires, Shift dashes.');
+    canvas.setAttribute('aria-label', touchDevice.matches ? '3D arena. Left thumb moves, drag the right side to aim, tap an elf or hold Fire to shoot.' : '3D arena. W A S D move, mouse or arrow keys aim, click or Space fires, Shift dashes.');
   }
   window.addEventListener('pointerup', e => { if (e.button === 0) mouseHeld = false; });
   window.addEventListener('pointercancel', () => { mouseHeld = false; });
@@ -337,6 +371,7 @@
       return;
     }
     if (dialog.open || mode !== 'active') return;
+    thumbs = false;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) e.preventDefault();
     keys.add(e.code);
     if (e.repeat) return;
@@ -372,7 +407,7 @@
     dashDir.set(fx_ * input.y - fz * input.x, 0, fz * input.y + fx_ * input.x);
     if (dashDir.lengthSq() < .04) dashDir.set(fx_, 0, fz);
     dashDir.normalize(); dashStruck.clear(); dashTime = .23; dashCooldown = 1.5 * stats.dash; puffTime = 0;
-    snowballs.onDash(world.robot.position); audio.cue('dash'); trauma = Math.min(1, trauma + .12);
+    snowballs.onDash(world.robot.position); cue('dash'); trauma = Math.min(1, trauma + .12);
   }
   $('dash').onclick = dash;
   function movePlayer(dt) {
@@ -409,7 +444,7 @@
     if (!blocked(p.x, p.z + velocity.z * dt, .36)) p.z += velocity.z * dt; else velocity.z = 0;
     const moved = Math.hypot(p.x - oldX, p.z - oldZ);
     footDistance += moved;
-    if (footDistance > 1.05) { footDistance %= 1.05; audio.cue('step'); if (!reducedMotion.matches) fx.puff(v1.set(p.x, .08, p.z), 1, 0xb8a892); }
+    if (footDistance > 1.05) { footDistance %= 1.05; cue('step'); if (!reducedMotion.matches) fx.puff(v1.set(p.x, .08, p.z), 1, 0xb8a892); }
     robot.rotation.y = yaw;
     const speed = moved / Math.max(dt, .0001), forward = velocity.x * fx_ + velocity.z * fz, side = -velocity.x * fz + velocity.z * fx_;
     const stride = Math.min(1, speed / 5.3) * Math.sin(elapsed * (dashTime > 0 ? 22 : 11.5)) * (forward < -.5 ? -1 : 1);
@@ -461,7 +496,7 @@
   function equip(type, announce = false) {
     weapon = type; world.hunter.equip(type); reloadTime = 0;
     world.hunter.coreMat.emissive.setHex(blasters[type].core);
-    if (announce) { note(blasters[type].name, 1); audio.cue('latch'); }
+    if (announce) { note(blasters[type].name, 1); cue('latch'); }
   }
   function cycle(step) {
     if (mode !== 'active') return;
@@ -472,7 +507,7 @@
   $('weapon-switch').onclick = () => cycle(1);
   function reload() {
     if (mode !== 'active' || weapon !== 'peppermint' || mag >= stats.mag || reloadTime > 0) return;
-    reloadTime = .75; toppingUp = false; audio.cue('reload');
+    reloadTime = .75; toppingUp = false; cue('reload');
   }
   // Finds the elf nearest the aim line and returns a direction that leads it.
   function assist(origin, direction, speed, cone) {
@@ -521,7 +556,7 @@
       shots.push({mesh, dir, launch: launch.clone(), offset: offset.clone(), distance: 0, speed, range: icy ? 30 : def.range, weapon, icy, blast: icy ? 3.6 : def.blast || 0,
         pierce: icy || def.blast ? 0 : stats.pierce, bounces: icy || def.blast ? 0 : stats.ricochet, volley, struck: new Set(), color: icy ? 0x8fe8ff : def.color, age: 0});
     }
-    audio.cue(icy ? 'frostblast' : weapon);
+    cue(icy ? 'frostblast' : weapon);
     trauma = Math.min(1, trauma + (weapon === 'fireball' ? .25 : weapon === 'snowburst' ? .2 : .05));
     cooldown = def.delay / (stats.fireRate * (rush ? 1.6 : 1) * (rampaging ? 1.2 : 1));
     if (weapon === 'peppermint') { if (!rush) mag--; if (mag <= 0 && !rush) reload(); }
@@ -531,14 +566,14 @@
   function explode(at, shot) {
     const radius = shot.blast * stats.blast, icy = shot.icy;
     fx.flash(at, radius * 1.1, icy ? 0x9fefff : 0xffa040, .18); fx.ring(at, icy ? 0x8fe8ff : 0xff8a3a, radius, .45);
-    if (icy) { fx.ice(at, 26); fx.sparks(at, 22, 0xaef4ff, 6, .11, .6); audio.cue('frostblast', at); }
-    else { fx.sparks(at, 30, 0xffb040, 8, .12, .7); fx.soot(at, 12); audio.cue('explosion', at); }
+    if (icy) { fx.ice(at, 26); fx.sparks(at, 22, 0xaef4ff, 6, .11, .6); cue('frostblast', at); }
+    else { fx.sparks(at, 30, 0xffb040, 8, .12, .7); fx.soot(at, 12); cue('explosion', at); }
     trauma = Math.min(1, trauma + .55); flash[0] = icy ? .5 : 1; flash[1] = icy ? .9 : .6; flash[2] = icy ? 1 : .25; flash[3] = .16;
     for (const e of squad.active.slice()) {
       if (!squad.targetable(e)) continue;
       const d = Math.hypot(e.center.x - at.x, e.center.z - at.z);
       if (d > radius + e.radius || Math.abs(e.center.y - at.y) > 3) continue;
-      if (icy) { squad.freeze(e, 3.6); audio.cue('freeze', e.center); fx.ice(e.center, 6); }
+      if (icy) { squad.freeze(e, 3.6); cue('freeze', e.center); fx.ice(e.center, 6); }
       else tag(e, {weapon: shot.weapon, point: e.center, dirX: (e.center.x - at.x) / (d || 1), dirZ: (e.center.z - at.z) / (d || 1), distance: shot.distance, volley: shot.volley});
     }
     if (icy) { run.frostBlasts++; callout('FROZEN!', 'ice'); }
@@ -567,7 +602,7 @@
         } else if (d < e.radius + 1 && !s.volley.hit) squad.startle(e);
       }
       if (!done && p.distanceToSquared(world.trainHead) < .5) {
-        world.tootTrain(); audio.cue('toot', world.trainHead); fx.puff(world.trainHead, 6, 0xf0f0f0);
+        world.tootTrain(); cue('toot', world.trainHead); fx.puff(world.trainHead, 6, 0xf0f0f0);
         if (!run.tooted) { run.tooted = true; addScore(250, world.trainHead, 'CHOO CHOO! +250'); }
         done = true;
       }
@@ -575,7 +610,7 @@
         const treeContact = world.treeShow.contact(before, p);
         if (treeContact && s.weapon === 'fireball' && !s.icy && world.treeShow.ignite(treeContact, clock)) {
           run.treeLit = 1; treeSnowAt = clock + 5; treePaid = true; addScore(500, treeContact, 'TREE LIGHTING! +500');
-          banner('Tree lighting ceremony', 'Bonus +500', 2.4, 'gold'); audio.cue('tree', treeContact); checkBounties();
+          banner('Tree lighting ceremony', 'Bonus +500', 2.4, 'gold'); cue('tree', treeContact); checkBounties();
         }
         const wall = Math.abs(p.x) > b.x - .2 || Math.abs(p.z) > b.z - .2, floor = p.y < .06, ceiling = p.y > 9.5;
         const box = treeContact ? world.treeShow.obstacle : world.obstacles.find(o => o !== world.treeShow.obstacle && Math.abs(p.x - o.x) < o.w / 2 && Math.abs(p.z - o.z) < o.d / 2 && p.y < o.height - .045);
@@ -589,9 +624,9 @@
             else if (before.y >= box.height - .045) s.dir.y = Math.abs(s.dir.y);
             else if (Math.abs(before.x - box.x) >= box.w / 2) s.dir.x *= -1; else s.dir.z *= -1;
             p.copy(before); s.launch.copy(before); s.offset.set(0, 0, 0); s.range = Math.max(4, s.range - s.distance); s.distance = 0; s.struck.clear();
-            fx.sparks(p, 4, s.color, 2.5, .07, .25); audio.cue('hit', p);
+            fx.sparks(p, 4, s.color, 2.5, .07, .25); cue('hit', p);
           } else {
-            if (!s.volley.impact) { s.volley.impact = true; audio.cue('thud', p); }
+            if (!s.volley.impact) { s.volley.impact = true; cue('thud', p); }
             fx.snow(before, 5, .6); fx.sparks(before, 3, s.color, 2, .07, .2); done = true;
           }
         }
@@ -613,7 +648,7 @@
     for (const bounty of bounties) {
       if (bounty.done || (run[bounty.stat] || 0) < bounty.goal) { changed = true; continue; }
       bounty.done = true; changed = true; score += 400; run.bounties++;
-      note('Bounty complete +400 · ' + bounty.text, 2.6, true); audio.cue('bounty');
+      note('Bounty complete +400 · ' + bounty.text, 2.6, true); cue('bounty');
       if (bounties.every(item => item.done)) { score += 1000; banner('Naughty list cleared', 'All bounties · +1000', 2.4, 'gold'); }
     }
     if (changed) renderBounties();
@@ -640,10 +675,10 @@
     if (message) note(message, 2.2, true);
   }
   function collectPower(pw) {
-    audio.cue('powerup'); fx.sparks(pw.sprite.position, 16, pw.color, 4, .1, .5); run.powerups++;
+    cue('powerup'); fx.sparks(pw.sprite.position, 16, pw.color, 4, .1, .5); run.powerups++;
     if (pw.kind === 'frost') { grantFrost('Frost blast ready · Your next shot freezes a crowd'); callout('FROST BLAST', 'ice'); }
     else if (pw.kind === 'bell') {
-      audio.cue('bellblast'); callout('BELL BLAST', 'gold'); trauma = Math.min(1, trauma + .5);
+      cue('bellblast'); callout('BELL BLAST', 'gold'); trauma = Math.min(1, trauma + .5);
       fx.ring(world.robot.position, 0xffd24a, 15, .8); fx.ring(world.robot.position, 0xffffff, 9, .55);
       flash[0] = 1; flash[1] = .85; flash[2] = .4; flash[3] = .22;
       const dropped = squad.stunAll(3);
@@ -689,7 +724,7 @@
       else addScore(25 * mult, at, '●'.repeat(e.hp) + '○'.repeat(e.def.hp - e.hp), 'small');
       if (combo > 0) comboEnds = Math.max(comboEnds, elapsed + 2.2 * stats.comboWindow);
       fx.stuffing(info.point, 8, .7); fx.sparks(info.point, 5, 0xfff0c0, 3, .07, .25);
-      audio.cue(e.isBoss ? 'bosshit' : 'hit', at); trauma = Math.min(1, trauma + .1); if (e.isBoss) freezeFrame(.02);
+      cue(e.isBoss ? 'bosshit' : 'hit', at); trauma = Math.min(1, trauma + .1); if (e.isBoss) freezeFrame(.02);
       return;
     }
     combo++; comboEnds = elapsed + comboSpan(); run.tags++; run.bestCombo = Math.max(run.bestCombo, combo);
@@ -702,13 +737,13 @@
     if (result.carried) {
       bonus += 100; run.saves++;
       // Stopping a thief on the doorstep is worth a beat of slow motion.
-      if (atExit) { bonus += 200; labels.unshift('CLUTCH SAVE!'); run.clutches++; slowmo = Math.max(slowmo, .28); audio.cue('clutch'); } else labels.push('SAVE!');
+      if (atExit) { bonus += 200; labels.unshift('CLUTCH SAVE!'); run.clutches++; slowmo = Math.max(slowmo, .28); cue('clutch'); } else labels.push('SAVE!');
     }
     if (e.type === 'gold') labels.unshift('GOLDEN ELF');
-    if (result.frozen) { bonus += 50; labels.push('SHATTER'); run.shatters++; fx.ice(at, 14); audio.cue('shatter', at); }
-    if (info.headbutt) { bonus += 50; labels.push('HEADBUTT'); run.headbutts++; audio.cue('butt', at); }
+    if (result.frozen) { bonus += 50; labels.push('SHATTER'); run.shatters++; fx.ice(at, 14); cue('shatter', at); }
+    if (info.headbutt) { bonus += 50; labels.push('HEADBUTT'); run.headbutts++; cue('butt', at); }
     info.volley.tags++;
-    if (info.volley.tags === 2) { bonus += 150; run.multis++; callout('DOUBLE!', 'gold'); audio.cue('multi', null, Math.min(8, combo)); }
+    if (info.volley.tags === 2) { bonus += 150; run.multis++; callout('DOUBLE!', 'gold'); cue('multi', null, Math.min(8, combo)); }
     else if (info.volley.tags === 3) { bonus += 300; callout('TRIPLE!', 'gold'); }
     else if (info.volley.tags > 3) { bonus += 400; callout('ELF-SPLOSION!', 'gold'); }
     const points = (Math.round(e.def.score * tune.score * waveWorth / 5) * 5 + bonus) * mult;
@@ -717,12 +752,12 @@
     // Stuffing, confetti and a little hit-stop sell the tag.
     fx.stuffing(at, e.isBoss ? 60 : touchDevice.matches ? 16 : 26, e.isBoss ? 1.6 : 1); fx.confetti(at, e.isBoss ? 50 : 10, e.isBoss ? 1.5 : 1);
     fx.flash(at, e.isBoss ? 2.2 : .6, 0xfff0c0, .1); fx.ring(at, 0xffe8a3, e.isBoss ? 4 : 1.3, .35, false);
-    audio.cue('pop', at); audio.cue('yelp', at); audio.cue('tag', null, Math.min(10, combo - 1));
+    cue('pop', at); cue('yelp', at); cue('tag', null, Math.min(10, combo - 1));
     trauma = Math.min(1, trauma + (e.isBoss ? .9 : .22)); freezeFrame(e.isBoss ? .12 : .035, e.isBoss);
     if (result.carried) hint('return', touchDevice.matches ? 'Drive over the dropped present to send it home' : 'Run over the dropped present to send it home');
     if (e.isBoss) bossDown(at);
     else if (e.type === 'gold') {
-      run.golds++; callout('JACKPOT!', 'gold'); audio.cue('jackpot'); fx.confetti(at, 40, 1.4); fx.ring(at, 0xffd94a, 3.2, .5);
+      run.golds++; callout('JACKPOT!', 'gold'); cue('jackpot'); fx.confetti(at, 40, 1.4); fx.ring(at, 0xffd94a, 3.2, .5);
       spawnPower(at); spawnPower(v1.set(at.x + .9, 0, at.z + .5));
     } else {
       killsSinceDrop++;
@@ -732,7 +767,7 @@
     checkBounties();
   }
   function bossDown(at) {
-    run.bossDown++; slowmo = 1.1; audio.cue('bossdown'); audio.mood(1, 1);
+    run.bossDown++; slowmo = 1.1; cue('bossdown'); audio.mood(1, 1);
     const bonus = 2000 * spec.tier; score += bonus;
     banner('Jingles is stuffed!', 'Boss bonus +' + bonus.toLocaleString(), 2.8, 'gold');
     let restored = 0;
@@ -754,7 +789,7 @@
       if (Math.hypot(p.x - pad.x, p.z - pad.z) > .95) continue;
       pad.base.visible = false; pad.respawn = gameMode === 'blitz' ? 12 : 20;
       ammo[pad.type] = Math.round(blasters[pad.type].ammo * stats.ammo) + (pad.type === 'fireball' ? stats.bonusLogs : 0);
-      equip(pad.type); audio.cue('equip'); run.pickups++;
+      equip(pad.type); cue('equip'); run.pickups++;
       fx.sparks(v1.set(pad.x, .8, pad.z), 14, blasters[pad.type].color, 4, .1, .5);
       note(pad.type === 'fireball' ? 'Yule Log launcher · Big blast. Try it on the tree!' : pad.type === 'snowburst' ? 'Snowburst · Five-pellet spread for crowds' : 'Jingle repeater · Hold fire and spray', 2.6, true);
     }
@@ -771,7 +806,7 @@
       }
       presents.sendHome(present); run.returns++;
       const points = 150 * R.comboMultiplier(combo) * (buffs.double > 0 ? 2 : 1);
-      addScore(points, present.group.position, 'RETURNED +' + points, 'bonus'); audio.cue('returned');
+      addScore(points, present.group.position, 'RETURNED +' + points, 'bonus'); cue('returned');
       fx.sparks(v1.copy(present.group.position).setY(.6), 14, 0x7dffb0, 4, .1, .5);
       if (combo > 0) comboEnds = Math.max(comboEnds, elapsed + 2.5 * stats.comboWindow);
       checkBounties();
@@ -779,8 +814,8 @@
   }
   function snowed(at) {
     snowedTime = 1.6; trauma = Math.min(1, trauma + .6); run.snowed++;
-    fx.snow(v1.set(at.x, .5, at.z), 30, 1.4); audio.cue('snowed');
-    if (combo > 0) { combo = 0; audio.cue('combobreak'); popup(v1.set(at.x, 1.8, at.z), 'COMBO LOST', 'bad'); }
+    fx.snow(v1.set(at.x, .5, at.z), 30, 1.4); cue('snowed');
+    if (combo > 0) { combo = 0; cue('combobreak'); popup(v1.set(at.x, 1.8, at.z), 'COMBO LOST', 'bad'); }
     if (gameMode === 'blitz') { remaining = Math.max(0, remaining - 3); note('Snowed! −3 seconds', 1.6, true); } else note('Snowed! Slowed and combo lost', 1.6, true);
   }
   function stepSnowballs(dt) {
@@ -791,17 +826,17 @@
       if (event.type === 'snowed' && dashTime <= 0) snowed(event.at);
       else if (event.type === 'perfect' || (event.type === 'snowed' && dashTime > 0)) {
         run.dodges++; addScore(150, v1.set(event.at.x, 1.2, event.at.z), 'PERFECT DODGE +150', 'bonus');
-        grantFrost('Perfect dodge · Frost blast ready'); audio.cue('dodge'); checkBounties();
-      } else audio.cue('thud', event.at);
+        grantFrost('Perfect dodge · Frost blast ready'); cue('dodge'); checkBounties();
+      } else cue('thud', event.at);
     }
   }
   function stepDog(dt) {
     const event = world.dog.step(dt, world.robot.position, stats.dog);
-    if (event === 'arrives') { audio.cue('bark', world.dog.parcel.position); note('Pip is fetching something for you!', 2, true); }
+    if (event === 'arrives') { cue('bark', world.dog.parcel.position); note('Pip is fetching something for you!', 2, true); }
     if (event === 'drops') note('Pip dropped a gift! Grab the green parcel', 2.4, true);
     if (event === 'found') {
       const at = world.dog.parcel.position; run.gifts++;
-      fx.confetti(at, 18); fx.sparks(at, 14, 0x7dffb0, 4, .1, .5); audio.cue('returned');
+      fx.confetti(at, 18); fx.sparks(at, 14, 0x7dffb0, 4, .1, .5); cue('returned');
       // Pip only rescues presents during the campaign. Overtime is sudden death.
       const restored = gameMode === 'heist' && wave <= 10 && presents.restore();
       addScore(300, at, restored ? 'PRESENT RECOVERED +300' : 'GOOD BOY +300', 'bonus');
@@ -830,9 +865,9 @@
     const lucky = rng() < .5, spread = rng();
     goldPending = twist === 'goldrush' ? 3 : n >= 2 && !spec.boss && lucky ? 1 : 0;
     goldTrigger = Math.floor(spec.total * (.3 + .4 * spread)); goldTimer = 0;
-    if (spec.boss) { banner('Wave ' + n + ' · Boss', spec.name, 2.8, 'boss'); audio.cue('bosswarn'); audio.mood(1.07, 1); }
-    else if (mutator) { banner('Wave ' + n + ' · ' + mutator.name, mutator.text, 3.2, 'twist'); audio.cue(twist === 'lightsout' ? 'lightsout' : 'wave'); }
-    else { banner('Wave ' + n, spec.name, 2.4); audio.cue('wave'); }
+    if (spec.boss) { banner('Wave ' + n + ' · Boss', spec.name, 2.8, 'boss'); cue('bosswarn'); audio.mood(1.07, 1); }
+    else if (mutator) { banner('Wave ' + n + ' · ' + mutator.name, mutator.text, 3.2, 'twist'); cue(twist === 'lightsout' ? 'lightsout' : 'wave'); }
+    else { banner('Wave ' + n, spec.name, 2.4); cue('wave'); }
     const fresh = {2: 'New elf: blue Snowballers climb the furniture and lob snowballs', 3: 'New elf: green Scouts are fast and bouncy', 4: 'New elf: purple Foremen take three hits', 6: 'The elves now bolt for the nearest exit'}[n];
     if (fresh) note(fresh, 4, true);
   }
@@ -840,7 +875,7 @@
     phase = 'cleared'; phaseTime = 1.6;
     const flawless = waveLost === 0, bonus = 250 * wave + (flawless ? 500 : 0) + presents.remaining * 50 + (mutator ? 300 : 0);
     score += bonus; run.waves = wave; if (flawless) run.flawless++;
-    banner('Wave ' + wave + ' clear', (flawless ? 'Flawless! ' : '') + 'Bonus +' + bonus.toLocaleString(), 2, 'gold'); audio.cue('clear');
+    banner('Wave ' + wave + ' clear', (flawless ? 'Flawless! ' : '') + 'Bonus +' + bonus.toLocaleString(), 2, 'gold'); cue('clear');
     if (wave === 10) { run.saved = true; note('Christmas is saved! Overtime: faster elves, and lost presents stay lost', 4.5, true); }
     audio.mood(1, 1);
   }
@@ -852,9 +887,10 @@
     perkChoices.forEach((perk, i) => {
       const card = document.createElement('button'), stack = owned[perk.id] || 0;
       card.className = 'perk'; card.innerHTML = '<kbd>' + (padAiming() ? 'XYB'[i] : i + 1) + '</kbd><span class="perk-icon">' + perk.icon + '</span><strong>' + perk.name + '</strong><small>' + perk.text + '</small>' + (stack ? '<em>Owned ×' + stack + '</em>' : '');
-      card.onclick = () => choosePerk(i); cards.append(card);
+      // A tap meant for an elf in the last instant of the wave must not pick an upgrade by accident.
+      card.onclick = () => { if (performance.now() - perksOpened > 450) choosePerk(i); }; cards.append(card);
     });
-    $('perks').hidden = false; cards.firstElementChild.focus(); audio.mood(1, .55);
+    perksOpened = performance.now(); $('perks').hidden = false; cards.firstElementChild.focus(); audio.mood(1, .55);
   }
   function choosePerk(index) {
     const perk = perkChoices[index];
@@ -862,7 +898,7 @@
     owned[perk.id] = (owned[perk.id] || 0) + 1; R.applyPerk(stats, perk.id); run.perks.push(perk.id);
     if (perk.id === 'restock') presents.restore();
     if (perk.id === 'pockets') mag = stats.mag;
-    $('perks').hidden = true; perkChoices = []; mode = 'active'; audio.cue('perk'); audio.mood(1, 1);
+    $('perks').hidden = true; perkChoices = []; mode = 'active'; cue('perk'); audio.mood(1, 1);
     note(perk.icon + ' ' + perk.name, 2, true); capturePointer(); lastFrame = performance.now(); startWave(wave + 1);
   }
   function spawnGold() {
@@ -901,10 +937,10 @@
     time: () => clock,
     context: () => squadContext,
     onSpawn() {},
-    onThrow(e) { audio.cue('warning', e.center); hint('snow', (touchDevice.matches ? 'Snowball incoming! Leave the orange ring, or tap Dash at the last moment' : 'Snowball incoming! Leave the orange ring, or dash out at the last moment'), 4); },
-    onGrab(e, p) { audio.cue('grab', e.center); audio.cue('taunt', e.center); hint('grab', 'An elf grabbed a present! Tag it before it reaches the ' + e.exit.label, 4); },
+    onThrow(e) { cue('warning', e.center); hint('snow', (touchDevice.matches ? 'Snowball incoming! Leave the orange ring, or tap Dash at the last moment' : 'Snowball incoming! Leave the orange ring, or dash out at the last moment'), 4); },
+    onGrab(e, p) { cue('grab', e.center); cue('taunt', e.center); hint('grab', 'An elf grabbed a present! Tag it before it reaches the ' + e.exit.label, 4); },
     onStolen(e, p) {
-      waveLost++; run.stolen++; audio.cue('stolen'); trauma = Math.min(1, trauma + .3);
+      waveLost++; run.stolen++; cue('stolen'); trauma = Math.min(1, trauma + .3);
       flash[0] = 1; flash[1] = .15; flash[2] = .1; flash[3] = .3;
       if (gameMode === 'blitz') { remaining = Math.max(0, remaining - 5); note('Present stolen! −5 seconds', 2, true); presents.restore(); return; }
       const left = presents.remaining;
@@ -928,36 +964,36 @@
     if (bannerTime > 0) { bannerTime -= dt; if (bannerTime <= 0) $('banner').className = ''; }
     if (calloutTime > 0) { calloutTime -= dt; if (calloutTime <= 0) $('callout').className = ''; }
     for (const id in buffs) buffs[id] = Math.max(0, buffs[id] - dt);
-    if (reloadTime > 0) { reloadTime -= dt; if (reloadTime <= 0) { reloadTime = 0; mag = stats.mag; audio.cue('latch'); } }
+    if (reloadTime > 0) { reloadTime -= dt; if (reloadTime <= 0) { reloadTime = 0; mag = stats.mag; cue('latch'); } }
     // A quiet moment tops the peppermint blaster up, so the next fight starts with a full magazine.
     else if (mode === 'active' && cooldown < -1.3 && weapon === 'peppermint' && mag < stats.mag) { reload(); toppingUp = true; }
     // A combo only runs down while there is something to shoot, so it carries between waves.
     if (combo > 0 && squad.count === 0) comboEnds += dt;
-    if (combo > 0 && elapsed > comboEnds) { if (combo >= 6) audio.cue('combobreak'); combo = 0; }
+    if (combo > 0 && elapsed > comboEnds) { if (combo >= 6) cue('combobreak'); combo = 0; }
     const hot = R.comboMultiplier(combo) >= 5;
     if (hot !== rampaging) {
       rampaging = hot;
-      if (hot) { run.rampages++; callout('RAMPAGE!', 'hot'); audio.cue('rampage'); trauma = Math.min(1, trauma + .4); hint('rampage', 'Rampage! Faster fire and faster feet while the combo lives', 3.2); }
+      if (hot) { run.rampages++; callout('RAMPAGE!', 'hot'); cue('rampage'); trauma = Math.min(1, trauma + .4); hint('rampage', 'Rampage! Faster fire and faster feet while the combo lives', 3.2); }
       else if (mode === 'active') note('Rampage over', 1.4);
     }
     const gloom = mutator && mutator.id === 'lightsout' && (phase === 'wave' || phase === 'countdown') && mode === 'active' ? 1 : 0;
     if (Math.abs(gloom - darkness) > .002) { darkness = damp(darkness, gloom, 2.2, dt); world.setDark(darkness); squad.glow.value = .3 + 1.5 * darkness; }
     if (mode === 'active') {
-      movePlayer(dt); collect(dt);
+      magnet(dt); steer(dt); movePlayer(dt); collect(dt);
       // A click lands even when it falls between two frames or a hair before the blaster has cycled.
       fireBuffer = Math.max(0, fireBuffer - dt);
-      const wantFire = bot ? bot.fire : fireBuffer > 0 || mouseHeld || keys.has('Space') || keys.has('KeyF') || keys.has('Enter') || touch.firing || gamepad.fire || autoAim();
+      const wantFire = bot ? bot.fire || (bot.autofire && autoAim()) : fireBuffer > 0 || mouseHeld || keys.has('Space') || keys.has('KeyF') || keys.has('Enter') || touch.firing || gamepad.fire || autoAim();
       if (wantFire && fire()) fireBuffer = 0;
       if (dashBuffer > 0 && (dashBuffer -= dt) > 0 && dashCooldown <= 0) dash();
       if (bot && bot.dash) { bot.dash = false; dash(); }
       director(dt);
       if (gameMode === 'blitz') {
         remaining = Math.max(0, remaining - dt);
-        if (remaining <= 10 && Math.ceil(remaining) !== Math.ceil(remaining + dt) && remaining > 0) audio.cue('tick');
+        if (remaining <= 10 && Math.ceil(remaining) !== Math.ceil(remaining + dt) && remaining > 0) cue('tick');
         if (remaining <= 0) end('time');
       } else if (presents.remaining <= 2 && presents.remaining > 0) {
         heartbeat -= dt;
-        if (heartbeat <= 0) { heartbeat = presents.remaining === 1 ? .8 : 1.2; audio.cue('heartbeat'); }
+        if (heartbeat <= 0) { heartbeat = presents.remaining === 1 ? .8 : 1.2; cue('heartbeat'); }
       }
     }
     const p = world.robot.position;
@@ -966,13 +1002,55 @@
     squad.step(dt, squadContext, clock); presents.step(dt, clock);
     stepSnowballs(dt); stepShots(dt); stepPowerups(dt);
     if (mode === 'active') stepDog(dt);
-    if (clock >= treeSnowAt) { treeSnowAt = Infinity; audio.cue('sprinkler', world.hearth); note('Star sprinkler deployed. Christmas saved.', 2.2, true); }
+    if (clock >= treeSnowAt) { treeSnowAt = Infinity; cue('sprinkler', world.hearth); note('Star sprinkler deployed. Christmas saved.', 2.2, true); }
     world.robot.updateMatrixWorld(true);
     cameraStep(dt);
     sightRay.setFromCamera(sight, world.camera); world.hunter.pointGun(sightRay.ray.at(12, v1));
     if (frostReady) world.hunter.coreMat.emissiveIntensity = 2.6 + 1.6 * Math.sin(clock * 9); else world.hunter.coreMat.emissiveIntensity = 2.2 + kick * 2 + (rampaging ? 1.5 + Math.sin(clock * 14) : 0);
     audio.ambience(dt, world.hearth);
   }
+  // Touch aim magnet: the sight drifts onto an elf near it and stays with it, gently enough that a thumb can still pull away.
+  function magnet(dt) {
+    const held = magnetTarget;
+    magnetTarget = null;
+    if (!thumbs || !settings.magnet || (bot && !bot.magnet)) return;
+    const camera = world.camera, inverse = camera.matrixWorldInverse;
+    let bestScore = Infinity;
+    for (const e of squad.active) {
+      if (!squad.targetable(e)) continue;
+      magnetAt.copy(e.center).applyMatrix4(inverse);
+      const depth = -magnetAt.z;
+      if (depth < 1.2 || depth > 24) continue;
+      // How far off the sight it sits, as the tangent of the angle; a held target gets a wider leash.
+      const off = Math.hypot(magnetAt.x, magnetAt.y) / depth;
+      if (off > (e === held ? .42 : .3)) continue;
+      const score = off - (e.carrying ? .12 : 0) - (e.type === 'gold' ? .08 : 0) - (e === held ? .05 : 0);
+      if (score < bestScore) { bestScore = score; magnetTarget = e; }
+    }
+    if (!magnetTarget) return;
+    const e = magnetTarget;
+    squad.aimPoint(e, e.center.distanceTo(camera.position) / blasters[weapon].speed, magnetAt).applyMatrix4(inverse);
+    const depth = Math.max(1, -magnetAt.z), h = Math.atan2(magnetAt.x, depth), v = Math.atan2(magnetAt.y, depth);
+    // Strong while the right thumb rests, light while it steers, and never faster than a brisk turn.
+    const pull = Math.min(1, ((bot ? bot.steering : touch.aiming) ? 1.8 : 6.5) * dt), cap = 2.8 * dt;
+    yaw -= clamp(h * pull, -cap, cap);
+    pitch = clamp(pitch + clamp(v * pull * .7, -cap, cap), -.55, .95);
+  }
+  // A tap on an edge marker swings the view round to whatever it points at.
+  function steer(dt) {
+    if (steerTo === null) return;
+    const turn = Math.atan2(Math.sin(steerTo - yaw), Math.cos(steerTo - yaw));
+    if (Math.abs(turn) < .02) { yaw = steerTo; steerTo = null; return; }
+    yaw += turn * Math.min(1, 12 * dt);
+  }
+  $('markers').addEventListener('pointerdown', e => {
+    const el = e.target.closest('span');
+    if (!el || !el.at || mode !== 'active') return;
+    e.preventDefault(); e.stopPropagation();
+    const p = world.robot.position;
+    steerTo = Math.atan2(el.at.x - p.x, el.at.z - p.z); pitch = clamp(pitch, -.1, .25);
+    cue('click');
+  });
   // Touch auto-fire: shoot whenever an elf sits inside the assist cone.
   function autoAim() {
     if (!touchDevice.matches || !settings.autofire || cooldown > 0) return false;
@@ -1030,7 +1108,7 @@
       showDialog('3D graphics unavailable', '<p>Enable hardware acceleration in your browser, then launch the mission again.</p>', [['Back', closeDialog]]); console.error(err); return;
     }
     resetRun(); mode = 'active'; hudEl.hidden = false; $('system-status').textContent = 'Mission active';
-    capturePointer(); audio.cue('start');
+    capturePointer(); cue('start');
     lastFrame = performance.now(); cancelAnimationFrame(runFrame); runFrame = requestAnimationFrame(frame);
     if (!touchDevice.matches && matchMedia('(max-width:600px)').matches) arena.scrollIntoView({block: 'start'});
   }
@@ -1057,7 +1135,7 @@
       stolen: 0, snowed: 0, bossDown: 0, waves: 0, flawless: 0, gifts: 0, powerups: 0, pickups: 0, frostBlasts: 0, bounties: 0, golds: 0, clutches: 0, rampages: 0, perks: [], time: 0, saved: false, tooted: false};
     bounties = R.pickBounties(rng).map(b => Object.assign({done: false}, b)); renderBounties();
     elapsed = 0; score = combo = comboEnds = tagsSinceFrost = killsSinceDrop = 0; frostReady = false; treeSnowAt = Infinity; treePaid = false;
-    trauma = hitStop = slowmo = dashTime = dashCooldown = snowedTime = kick = cooldown = reloadTime = feedbackTime = noticeTime = fireBuffer = dashBuffer = 0; flash[3] = 0;
+    trauma = hitStop = slowmo = dashTime = dashCooldown = snowedTime = kick = cooldown = reloadTime = feedbackTime = noticeTime = fireBuffer = dashBuffer = 0; flash[3] = 0; steerTo = magnetTarget = null;
     ammo = {}; mag = stats.mag; equip('peppermint');
     for (const pad of world.pickups) { pad.base.visible = true; pad.respawn = 0; }
     if (gameMode === 'blitz') { ammo.jingle = 70; equip('jingle'); world.pickups.find(pad => pad.type === 'jingle').base.visible = false; world.pickups.find(pad => pad.type === 'jingle').respawn = 14; }
@@ -1066,9 +1144,9 @@
     $('banner').className = ''; $('callout').className = ''; $('feedback').textContent = ''; $('perks').hidden = true; $('wavebox').classList.remove('urgent');
     for (const el of popupPool) el.className = '';
     remaining = 90; wave = 0; phase = 'idle'; blitzSpawnTimer = 0; endReason = '';
-    if (gameMode === 'blitz') { banner('Jingle Blitz', '90 seconds · Tag everything', 2.6); audio.cue('wave'); }
+    if (gameMode === 'blitz') { banner('Jingle Blitz', '90 seconds · Tag everything', 2.6); cue('wave'); }
     else startWave(1);
-    note(touchDevice.matches ? 'Left pad moves · Drag to aim · Hold FIRE or tap an elf' : 'WASD move · Mouse aims · Click fires · Shift dashes', 5);
+    note(touchDevice.matches ? (innerHeight > innerWidth ? 'Thumb down anywhere on the left to move · Drag right to aim · Turn sideways for a wider view' : 'Thumb down anywhere on the left to move · Drag right to aim · Tap an elf to shoot') : 'WASD move · Mouse aims · Click fires · Shift dashes', 5);
     audio.mood(1, 1);
   }
   function pauseMenu() {
@@ -1096,8 +1174,8 @@
   function end(reason) {
     if (mode !== 'active') return;
     mode = 'ending'; endReason = reason; endTimer = reason === 'time' ? 1.2 : 2.2; releasePointer(); trauma = Math.min(1, trauma + .5);
-    if (reason === 'lost') { banner('Christmas is cancelled', 'The elves got every present', 3, 'bad'); audio.cue('loss'); }
-    else { banner('Time!', 'Blasters down', 2, 'gold'); audio.cue('win'); }
+    if (reason === 'lost') { banner('Christmas is cancelled', 'The elves got every present', 3, 'bad'); cue('loss'); }
+    else { banner('Time!', 'Blasters down', 2, 'gold'); cue('win'); }
     audio.mood(.92, .7);
   }
   function finish() {
@@ -1108,7 +1186,7 @@
     scores[gameMode] = result.list; store.set('scores', scores);
     const life = store.get('life', {tags: 0, runs: 0}); life.tags += run.tags; life.runs++; store.set('life', life);
     const rank = R.rankFor(gameMode, score), accuracy = run.shots ? Math.round(100 * run.hits / run.shots) : 0, best = result.place === 0 && score > 0;
-    if (best) audio.cue('best');
+    if (best) cue('best');
     const stat = (label, value) => '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>';
     let body = '<p class="final-score' + (best ? ' best' : '') + '"><b>' + score.toLocaleString() + '</b><span>' + (best ? 'New personal best!' : rank.next ? (rank.next.score - score).toLocaleString() + ' to ' + rank.next.name : 'Top rank reached') + '</span></p>';
     body += '<dl class="round-stats">' + (gameMode === 'heist' ? stat('Wave', wave) : '') + stat('Elves tagged', run.tags) + stat('Accuracy', accuracy + '%') + stat('Best combo', run.bestCombo) + stat('Returns', run.returns) + stat(run.golds ? 'Golden elves' : 'Dodges', run.golds || run.dodges) + '</dl>';
