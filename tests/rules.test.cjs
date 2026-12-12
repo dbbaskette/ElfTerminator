@@ -3,6 +3,27 @@ const assert = require('node:assert/strict');
 require('../rules.js');
 const R = globalThis.KrampusRules;
 
+test('the priority turn ignores inactive elves and follows the nearest threat until a grab starts', () => {
+  const player = {x: 8, z: 1};
+  const near = {alive: true, state: 'seek', x: 7, z: 1};
+  const far = {...near, x: 1};
+  const inactive = [{...near, alive: false}, {...near, state: 'pop'}];
+  assert.equal(R.priorityElf(inactive, player), null);
+  const elves = [...inactive, far, near];
+  assert.equal(R.priorityElf(elves, player), near);
+  far.state = 'grab';
+  assert.equal(R.priorityElf(elves, player), far);
+});
+
+test('a carrier nearest its own escape outranks a closer carrier and a grab in progress', () => {
+  const player = {x: 0, z: 0};
+  const grab = {alive: true, state: 'grab', x: 0, z: 1};
+  const close = {...grab, state: 'flee', carrying: {}, exit: {inside: {x: 0, z: 7}}};
+  const escaping = {...close, x: 9, exit: {inside: {x: 10, z: 1}}};
+  assert.equal(R.priorityElf([grab, close, escaping], player), escaping);
+  assert.equal(R.priorityElf([escaping, close, grab], player), escaping);
+});
+
 test('a seed replays the same random sequence', () => {
   const a = R.mulberry(42), b = R.mulberry(42), c = R.mulberry(43);
   const first = [a(), a(), a()];

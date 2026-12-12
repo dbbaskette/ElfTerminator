@@ -61,6 +61,7 @@
   const padAiming = () => performance.now() - gamepad.used < 4000;
   const keys = new Set(), shots = [], powerups = [], buffs = {cocoa: 0, double: 0};
   let magnetTarget = null, steerTo = null, perksOpened = 0;
+  let arrowTime = 0;
   // The aim magnet is for thumbs: a touch laptop played with a mouse or keys does without it.
   let thumbs = touchDevice.matches && !matchMedia('(pointer:fine)').matches;
   const magnetAt = new T.Vector3(), sight = new T.Vector2(0, 0), sightRay = new T.Raycaster(), velocity = new T.Vector3(), dashDir = new T.Vector3();
@@ -102,7 +103,7 @@
       showDialog('How to play', goal + '<p>Put your left thumb down anywhere in the lower left to move: the stick appears under it. Drag the right side to aim. The sight locks on to an elf near it and auto-fire shoots for you, or tap an elf to shoot it straight away. Tap an arrow at the screen edge to swing round to that thief. Hold FIRE to shoot anything else.</p>' + tips, [['Got it', back]], back);
       return;
     }
-    showDialog('How to play', goal + '<dl><div><dt>Move</dt><dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dd></div><div><dt>Aim</dt><dd><kbd>Mouse</kbd> or <kbd>← ↑ ↓ →</kbd></dd></div><div><dt>Fire</dt><dd><kbd>Click</kbd> or <kbd>Space</kbd></dd></div><div><dt>Dash / headbutt</dt><dd><kbd>Shift</kbd> or <kbd>Right click</kbd></dd></div><div><dt>Switch blaster</dt><dd><kbd>Q</kbd> <kbd>E</kbd> <kbd>1–4</kbd> <kbd>Wheel</kbd></dd></div><div><dt>Reload / pause</dt><dd><kbd>R</kbd> / <kbd>Esc</kbd></dd></div><div><dt>Gamepad</dt><dd><kbd>Sticks</kbd> <kbd>RT</kbd> fire <kbd>A</kbd> dash</dd></div></dl>' + tips, [['Got it', back]], back);
+    showDialog('How to play', goal + '<dl><div><dt>Move</dt><dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dd></div><div><dt>Aim</dt><dd><kbd>Mouse</kbd> or <kbd>← ↑ ↓ →</kbd></dd></div><div><dt>Face a thief</dt><dd><kbd>C</kbd></dd></div><div><dt>Fire</dt><dd><kbd>Click</kbd> or <kbd>Space</kbd></dd></div><div><dt>Dash / headbutt</dt><dd><kbd>Shift</kbd> or <kbd>Right click</kbd></dd></div><div><dt>Switch blaster</dt><dd><kbd>Q</kbd> <kbd>E</kbd> <kbd>1–4</kbd> <kbd>Wheel</kbd></dd></div><div><dt>Reload / pause</dt><dd><kbd>R</kbd> / <kbd>Esc</kbd></dd></div><div><dt>Gamepad</dt><dd><kbd>Sticks</kbd> <kbd>RT</kbd> fire <kbd>A</kbd> dash</dd></div></dl>' + tips, [['Got it', back]], back);
   }
   $('controls').onclick = howToPlay;
   function openSettings() {
@@ -110,10 +111,11 @@
     const slider = (id, label, min, max, step, value) => '<label class="setting"><span>' + label + '</span><input type="range" id="' + id + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + value + '"></label>';
     const check = (id, label, value) => '<label class="setting"><span>' + label + '</span><input type="checkbox" id="' + id + '"' + (value ? ' checked' : '') + '></label>';
     const options = ['auto', 'high', 'medium', 'low'].map(q => '<option value="' + q + '"' + (settings.quality === q ? ' selected' : '') + '>' + q[0].toUpperCase() + q.slice(1) + '</option>').join('');
-    showDialog('Settings', slider('set-music', 'Music', 0, 1, .05, settings.music) + slider('set-sfx', 'Effects', 0, 1, .05, settings.sfx) + slider('set-sens', 'Aim sensitivity', .3, 2.5, .05, settings.sensitivity) +
+    showDialog('Settings', check('set-sound', 'Sound', settings.sound) + slider('set-music', 'Music', 0, 1, .05, settings.music) + slider('set-sfx', 'Effects', 0, 1, .05, settings.sfx) + slider('set-sens', 'Aim sensitivity', .3, 2.5, .05, settings.sensitivity) +
       check('set-invert', 'Invert vertical aim', settings.invertY) + check('set-auto', 'Touch auto-fire', settings.autofire) + check('set-magnet', 'Touch aim magnet', settings.magnet) + check('set-vibrate', 'Touch vibration', settings.vibrate) + check('set-shake', 'Screen shake', settings.shake) +
       '<label class="setting"><span>Graphics</span><select id="set-quality">' + options + '</select></label>', [['Done', back]], back);
     const bind = (id, apply) => { $(id).oninput = $(id).onchange = e => { apply(e.target); saveSettings(); }; };
+    bind('set-sound', el => { setSound(el.checked); audio.unlock(); });
     bind('set-music', el => { settings.music = Number(el.value); audio.setLevels(settings.music, settings.sfx); });
     bind('set-sfx', el => { settings.sfx = Number(el.value); audio.setLevels(settings.music, settings.sfx); audio.unlock(); cue('tick'); });
     bind('set-sens', el => { settings.sensitivity = Number(el.value); });
@@ -184,6 +186,7 @@
     el.className = kind + ((el.flip = !el.flip) ? ' rise' : ' rise2');
   }
   const markerPool = Array.from({length: 10}, () => { const el = document.createElement('span'); el.hidden = true; $('markers').append(el); return el; });
+  const edgePins = [];
   function placeMarker(el, at, lift, kind, text) {
     v1.copy(at); v1.y += lift; v2.copy(v1).applyMatrix4(world.camera.matrixWorldInverse); v1.project(world.camera);
     let x = v1.x, y = v1.y;
@@ -193,7 +196,8 @@
       const k = Math.min(.9 / Math.max(.001, Math.abs(ex)), .8 / Math.max(.001, Math.abs(ey)));
       x = ex * k; y = ey * k;
       // On a phone the arrows stay in the upper half, clear of the thumb controls, so they can be tapped.
-      if (touchDevice.matches) y = Math.max(y, .1); el.style.setProperty('--turn', (Math.PI / 2 - a) + 'rad');
+      if (touchDevice.matches) y = Math.max(y, .1);
+      el.style.setProperty('--turn', (Math.PI / 2 - a) + 'rad');
     }
     const cls = kind + (edge ? ' edge' : '');
     el.at = at;
@@ -201,17 +205,43 @@
     if (el.cls !== cls) el.className = el.cls = cls;
     if (el.label !== text) el.textContent = el.label = text;
     // Positioned with a transform so a screen full of markers never triggers layout.
-    el.style.translate = ((x + 1) * .5 * viewW).toFixed(1) + 'px ' + ((1 - y) * .5 * viewH).toFixed(1) + 'px';
+    let px = (x + 1) * .5 * viewW, py = (1 - y) * .5 * viewH;
+    if (edge) {
+      // Keep adjacent arrows individually tappable, with the most urgent one at the edge.
+      const gap = touchDevice.matches ? 54 : 40;
+      px = clamp(px, 28, viewW - 28);
+      py = clamp(py, 32, viewH - 68);
+      const side = Math.abs(x) > .88, step = (side ? x : -y) > 0 ? -gap : gap;
+      while (edgePins.some(pin => Math.abs(pin.px - px) < gap - 1 && Math.abs(pin.py - py) < gap - 1)) {
+        if (side) px += step; else py += step;
+        if (Math.abs(side ? px - viewW / 2 : py - viewH / 2) < gap || px < 22 || py < 22 || px > viewW - 22 || py > viewH - 22) {
+          el.hidden = true;
+          return;
+        }
+      }
+      el.px = px; el.py = py; edgePins.push(el);
+    }
+    el.style.translate = px.toFixed(1) + 'px ' + py.toFixed(1) + 'px';
   }
   function drawMarkers() {
+    edgePins.length = 0;
+    const priority = R.priorityElf(squad.active, world.robot.position);
     let used = 0;
     const next = () => markerPool[used++];
+    function markElf(e) {
+      if (e.carrying) placeMarker(next(), e.center, 1.12, 'thief', '!');
+      else if (e.state === 'grab') {
+        const marker = next();
+        placeMarker(marker, e.center, .94, 'grabbing', '!');
+        marker.style.setProperty('--grab', clamp(e.t / (e.def.grab * squadContext.grab), 0, 1).toFixed(2));
+      } else if (e.isBoss) placeMarker(next(), e.center, 1.2, 'boss', '♛');
+      else if (e.type === 'gold') placeMarker(next(), e.center, 1.05, 'gold', '★');
+      else if (e === priority) placeMarker(next(), e.center, .96, 'incoming', '⌄');
+    }
+    if (priority) markElf(priority);
     for (const e of squad.active) {
       if (used >= markerPool.length) break;
-      if (e.state === 'pop') continue;
-      if (e.carrying) placeMarker(next(), e.center, 1.05, 'thief', '!');
-      else if (e.isBoss) placeMarker(next(), e.center, 1.2, 'boss', '♛');
-      else if (e.type === 'gold') placeMarker(next(), e.center, 1.05, 'gold', '★');
+      if (e !== priority && e.state !== 'pop') markElf(e);
     }
     for (const p of presents.list) if (p.state === 'dropped' && used < markerPool.length) placeMarker(next(), p.group.position, 1.1, 'gift', '◆');
     if (world.dog.available && used < markerPool.length) placeMarker(next(), world.dog.parcel.position, .9, 'gift', '✚');
@@ -230,6 +260,18 @@
     const b = world.bounds;
     rc.beginPath(); [[-b.x, -b.z], [b.x, -b.z], [b.x, b.z], [-b.x, b.z]].forEach(([x, z], i) => { const [mx, my] = map(x, z); if (i) rc.lineTo(mx, my); else rc.moveTo(mx, my); });
     rc.closePath(); rc.fillStyle = 'rgba(70,52,40,.5)'; rc.fill(); rc.strokeStyle = '#b9a98a'; rc.lineWidth = 1.5; rc.stroke();
+    // Show the actual horizontal field of view, including portrait and dash FOV.
+    const halfFov = Math.atan(world.camera.aspect * Math.tan(world.camera.fov * Math.PI / 360));
+    rc.beginPath(); rc.moveTo(half, half);
+    rc.arc(half, half, half, -Math.PI / 2 - halfFov, -Math.PI / 2 + halfFov);
+    rc.closePath(); rc.fillStyle = 'rgba(255,224,163,.13)'; rc.fill();
+    rc.strokeStyle = 'rgba(255,224,163,.36)'; rc.lineWidth = 1; rc.stroke();
+    for (const e of squad.active) {
+      if (!e.carrying) continue;
+      const [x, y] = pin(e.x, e.z), [tx, ty] = pin(e.exit.inside.x, e.exit.inside.z);
+      rc.beginPath(); rc.moveTo(x, y); rc.lineTo(tx, ty);
+      rc.strokeStyle = '#ff8461'; rc.lineWidth = 2; rc.setLineDash([4, 4]); rc.stroke(); rc.setLineDash([]);
+    }
     rc.fillStyle = '#2f8a4c'; { const [mx, my] = map(-8, -6.2); rc.beginPath(); rc.arc(mx, my, 6, 0, Math.PI * 2); rc.fill(); }
     rc.fillStyle = '#ff8a3a'; { const [mx, my] = map(.6, -10.6); rc.fillRect(mx - 4, my - 2, 8, 4); }
     for (const exit of world.exits) { const [mx, my] = map(exit.inside.x, exit.inside.z); rc.fillStyle = '#e9d9b0'; rc.fillRect(mx - 2, my - 2, 4, 4); }
@@ -329,7 +371,7 @@
     const rect = host.getBoundingClientRect();
     sight.set(clamp(2 * (x - rect.left) / rect.width - 1, -.98, .98), clamp(1 - 2 * (y - rect.top) / rect.height, -.98, .98));
   }
-  function look(dx, dy) { yaw -= dx; pitch = clamp(pitch + dy, -.55, .95); }
+  function look(dx, dy) { if (dx || dy) steerTo = null; yaw -= dx; pitch = clamp(pitch + dy, -.55, .95); }
   const touch = createTouchControls({
     host, pad: $('stick'), trigger: $('touch-fire'), active: () => mode === 'active',
     look(dx, dy) { steerTo = null; look(dx * settings.sensitivity, dy * settings.sensitivity * (settings.invertY ? -1 : 1)); sight.set(0, 0); },
@@ -356,7 +398,7 @@
       if (mode !== 'active') return;
       if (e.pointerType === 'touch' || e.pointerType === 'pen') { touch.move(e); return; }
       if (locked) look(e.movementX * .0023 * settings.sensitivity, -e.movementY * .0019 * settings.sensitivity * (settings.invertY ? -1 : 1));
-      else setSight(e.clientX, e.clientY);
+      else { steerTo = null; setSight(e.clientX, e.clientY); }
     };
     host.oncontextmenu = e => e.preventDefault();
     host.addEventListener('wheel', e => { if (mode === 'active') { e.preventDefault(); cycle(e.deltaY > 0 ? 1 : -1); } }, {passive: false});
@@ -374,11 +416,20 @@
     thumbs = false;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code)) e.preventDefault();
     keys.add(e.code);
+    if (e.code.startsWith('Arrow')) {
+      if (!e.repeat) arrowTime = 0;
+      steerTo = null;
+      sight.set(0, 0);
+    }
     if (e.repeat) return;
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') dash();
     if (e.code === 'Space' || e.code === 'KeyF' || e.code === 'Enter') fireBuffer = .15;
     // preventDefault stops the same Escape press from also dismissing the pause dialog it opens.
     if (e.code === 'Escape' || e.code === 'KeyP') { e.preventDefault(); pause(); }
+    if (e.code === 'KeyC') {
+      const priority = R.priorityElf(squad.active, world.robot.position);
+      if (priority) turnTowards(priority.center);
+    }
     if (e.code === 'KeyR') reload();
     if (e.code === 'KeyQ') cycle(-1);
     if (e.code === 'KeyE' || e.code === 'Tab') cycle(1);
@@ -412,13 +463,18 @@
   $('dash').onclick = dash;
   function movePlayer(dt) {
     const robot = world.robot, p = robot.position, input = moveInput(), hunter = world.hunter;
-    if (!locked && !touchDevice.matches && !bot) {
+    if (!locked && !touchDevice.matches && !bot && steerTo === null) {
       // Free-aim fallback: the view follows the cursor toward the screen edges.
       if (Math.abs(sight.x) > .62) yaw -= Math.sign(sight.x) * (Math.abs(sight.x) - .62) / .36 * 2.6 * dt;
       if (Math.abs(sight.y) > .7) pitch = clamp(pitch + Math.sign(sight.y) * (Math.abs(sight.y) - .7) * 2.4 * dt, -.55, .95);
     }
-    yaw += (Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'))) * 2.5 * dt;
-    pitch = clamp(pitch + (Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown'))) * 1.4 * dt, -.55, .95);
+    // A tap nudges the sight. Hold to sweep across the room at full speed.
+    const pan = Number(keys.has('ArrowLeft')) - Number(keys.has('ArrowRight'));
+    const tilt = Number(keys.has('ArrowUp')) - Number(keys.has('ArrowDown'));
+    arrowTime = pan || tilt ? Math.min(.18, arrowTime + dt) : 0;
+    const aimStep = dt * (.32 + .68 * (arrowTime / .18) ** 2);
+    yaw += pan * 2.5 * aimStep;
+    pitch = clamp(pitch + tilt * 1.4 * aimStep, -.55, .95);
     const fx_ = Math.sin(yaw), fz = Math.cos(yaw);
     let wx = fx_ * input.y - fz * input.x, wz = fz * input.y + fx_ * input.x;
     const length = Math.hypot(wx, wz);
@@ -476,9 +532,9 @@
     camera.position.copy(v1); camera.lookAt(v2);
     if (settings.shake && !reducedMotion.matches) camera.rotateZ((Math.random() - .5) * trauma * trauma * .035);
     camera.updateMatrixWorld();
-    if (!reducedMotion.matches) {
-      // A tall phone screen gets a wider lens so the room still reads.
-      const base = camera.aspect < .9 ? 78 : 58, want = base + (dashTime > 0 ? 8 : 0) + (buffs.cocoa > 0 ? 3 : 0) + lift * 10, fov = snap ? base : damp(camera.fov, want, 10, dt);
+    {
+      // A tall phone screen gets a wider lens even when motion effects are off.
+      const base = narrow ? 74 : 59, want = base + (dashTime > 0 ? 8 : 0) + (buffs.cocoa > 0 ? 3 : 0) + lift * 10, fov = snap || reducedMotion.matches ? base : damp(camera.fov, want, 10, dt);
       if (Math.abs(camera.fov - fov) > .002) { camera.fov = fov; camera.updateProjectionMatrix(); }
     }
     audio.listener(p.x, p.z, yaw);
@@ -535,7 +591,7 @@
     const origin = sightRay.ray.origin.clone();
     let direction = sightRay.ray.direction.clone();
     const icy = frostReady, speed = icy ? 28 : def.speed;
-    const cone = (touchDevice.matches || tap ? .15 : padAiming() ? .12 : locked ? .055 : .085) * stats.assist;
+    const cone = (thumbs || tap ? .15 : padAiming() ? .12 : locked ? .055 : .085) * stats.assist;
     const helped = assist(origin, direction, speed, cone);
     if (helped) direction = helped;
     hunter.pointGun(v1.copy(origin).addScaledVector(direction, 12));
@@ -849,6 +905,9 @@
   function pickExit() {
     const exits = world.exits, n = gameMode === 'blitz' ? 9 : wave;
     if (congaExit) return congaExit;
+    // The first thief crosses the player's opening view on its way to the tree.
+    if (gameMode === 'heist' && wave === 1 && queue.length === spec.total) return exits[0];
+    if (gameMode === 'blitz' && !squad.count && !run.tags && elapsed < 2) return exits[0];
     const choices = n <= 1 ? [exits[2], exits[3]] : n === 2 ? [exits[1], exits[2], exits[3]] : exits;
     return choices[Math.floor(rng() * choices.length)];
   }
@@ -1013,7 +1072,7 @@
   function magnet(dt) {
     const held = magnetTarget;
     magnetTarget = null;
-    if (!thumbs || !settings.magnet || (bot && !bot.magnet)) return;
+    if (steerTo !== null || !thumbs || !settings.magnet || (bot && !bot.magnet)) return;
     const camera = world.camera, inverse = camera.matrixWorldInverse;
     let bestScore = Infinity;
     for (const e of squad.active) {
@@ -1036,7 +1095,14 @@
     yaw -= clamp(h * pull, -cap, cap);
     pitch = clamp(pitch + clamp(v * pull * .7, -cap, cap), -.55, .95);
   }
-  // A tap on an edge marker swings the view round to whatever it points at.
+  // Snapshot the bearing once. Moving the sight immediately takes control back.
+  function turnTowards(at) {
+    const p = world.robot.position;
+    steerTo = Math.atan2(at.x - p.x, at.z - p.z);
+    pitch = clamp(pitch, -.16, .06);
+    sight.set(0, 0);
+    if (reducedMotion.matches) { yaw = steerTo; steerTo = null; }
+  }
   function steer(dt) {
     if (steerTo === null) return;
     const turn = Math.atan2(Math.sin(steerTo - yaw), Math.cos(steerTo - yaw));
@@ -1047,13 +1113,12 @@
     const el = e.target.closest('span');
     if (!el || !el.at || mode !== 'active') return;
     e.preventDefault(); e.stopPropagation();
-    const p = world.robot.position;
-    steerTo = Math.atan2(el.at.x - p.x, el.at.z - p.z); pitch = clamp(pitch, -.1, .25);
+    turnTowards(el.at);
     cue('click');
   });
   // Touch auto-fire: shoot whenever an elf sits inside the assist cone.
   function autoAim() {
-    if (!touchDevice.matches || !settings.autofire || cooldown > 0) return false;
+    if (!thumbs || !touchDevice.matches || !settings.autofire || cooldown > 0) return false;
     sightRay.setFromCamera(sight, world.camera);
     return !!assist(sightRay.ray.origin, sightRay.ray.direction, blasters[weapon].speed, .1);
   }
@@ -1139,14 +1204,14 @@
     ammo = {}; mag = stats.mag; equip('peppermint');
     for (const pad of world.pickups) { pad.base.visible = true; pad.respawn = 0; }
     if (gameMode === 'blitz') { ammo.jingle = 70; equip('jingle'); world.pickups.find(pad => pad.type === 'jingle').base.visible = false; world.pickups.find(pad => pad.type === 'jingle').respawn = 14; }
-    world.robot.position.set(-2.2, 0, -.6); velocity.set(0, 0, 0); yaw = Math.atan2(-4.8, -2.9); pitch = touchDevice.matches ? .1 : .02; sight.set(0, 0);
-    introTime = 1.6; camPull = 1; cameraStep(0, false);
+    world.robot.position.set(-1.8, 0, 2.36); velocity.set(0, 0, 0); yaw = Math.PI + .088; pitch = -.045; sight.set(0, 0);
+    introTime = reducedMotion.matches ? 0 : 1.6; camPull = 1; cameraStep(0, true);
     $('banner').className = ''; $('callout').className = ''; $('feedback').textContent = ''; $('perks').hidden = true; $('wavebox').classList.remove('urgent');
     for (const el of popupPool) el.className = '';
     remaining = 90; wave = 0; phase = 'idle'; blitzSpawnTimer = 0; endReason = '';
     if (gameMode === 'blitz') { banner('Jingle Blitz', '90 seconds · Tag everything', 2.6); cue('wave'); }
     else startWave(1);
-    note(touchDevice.matches ? (innerHeight > innerWidth ? 'Thumb down anywhere on the left to move · Drag right to aim · Turn sideways for a wider view' : 'Thumb down anywhere on the left to move · Drag right to aim · Tap an elf to shoot') : 'WASD move · Mouse aims · Click fires · Shift dashes', 5);
+    note(touchDevice.matches ? (innerHeight > innerWidth ? 'Move on the left · Drag right to aim · Tap an arrow to turn' : 'Thumb down anywhere on the left to move · Drag right to aim · Tap an elf to shoot') : 'WASD move · Mouse or arrows aim · Space fires · C turns', 5);
     audio.mood(1, 1);
   }
   function pauseMenu() {
