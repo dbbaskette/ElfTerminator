@@ -27,8 +27,8 @@ function createPostFX(T, renderer) {
     }`);
   const final = shader({
     base: {value: null}, b1: {value: null}, b2: {value: null}, b3: {value: null}, b4: {value: null},
-    strength: {value: .62}, exposure: {value: 1.12}, aberration: {value: 0}, vignette: {value: .5},
-    time: {value: 0}, frost: {value: 0}, flash: {value: new T.Vector4(1, 1, 1, 0)}, saturation: {value: 1.08}
+    strength: {value: .43}, exposure: {value: 1.12}, aberration: {value: 0}, vignette: {value: .5},
+    time: {value: 0}, frost: {value: 0}, flash: {value: new T.Vector4(1, 1, 1, 0)}, saturation: {value: 1.04}
   }, `
     varying vec2 vUv; uniform sampler2D base,b1,b2,b3,b4;
     uniform float strength,exposure,aberration,vignette,time,frost,saturation; uniform vec4 flash;
@@ -47,13 +47,17 @@ function createPostFX(T, renderer) {
       c=film(c/.6);
       float l=dot(c,vec3(.2126,.7152,.0722));
       c=mix(vec3(l),c,saturation);
-      c=mix(c,c*c*(3.-2.*c),.22);
+      // A cooler toe keeps the blue windows and warm pools of light distinct.
+      c=mix(c,c*c*(3.-2.*c),.16);
+      c+=vec3(.001,.004,.009)*(1.-smoothstep(.0,.22,l));
       // Frost creeps in from the corners when Krampus gets snowed.
       float ice=frost*smoothstep(.05,.42,r2+.06*hash(floor(vUv*90.)))*(.75+.25*hash(floor(vUv*37.)+3.));
       c=mix(c,vec3(.82,.94,1.),clamp(ice,0.,.92));
       c+=flash.rgb*flash.a*(.35+r2*1.6);
-      c+=(hash(vUv*913.+time)-.5)*.022;
+
       c=mix(c*12.92,1.055*pow(max(c,vec3(0.)),vec3(1./2.4))-.055,step(.0031308,c));
+      // Dither in display space. Linear noise gets magnified in the shadows.
+      c+=(hash(gl_FragCoord.xy+time)-.5)*.007;
       gl_FragColor=vec4(c,1.);
     }`);
   let main = null, levels = [], enabled = supported, samples = 4, width = 0, height = 0;

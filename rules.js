@@ -49,6 +49,21 @@
     };
   }
 
+  // A carrier near its exit takes priority over a nearby, empty-handed elf.
+  function priorityElf(elves, player) {
+    let best = null, bestTier = Infinity, bestDistance = Infinity;
+    for (const elf of elves) {
+      if (!elf.alive || elf.state === 'pop') continue;
+      const tier = elf.carrying ? 0 : elf.state === 'grab' ? 1 : 2;
+      const goal = elf.carrying ? elf.exit.inside : player;
+      const distance = (goal.x - elf.x) ** 2 + (goal.z - elf.z) ** 2;
+      if (tier < bestTier || (tier === bestTier && distance < bestDistance)) {
+        best = elf; bestTier = tier; bestDistance = distance;
+      }
+    }
+    return best;
+  }
+
   // Waves 1-10 are the campaign. Past that it is overtime, which keeps tightening until the presents run out.
   function waveSpec(n) {
     const boss = n % 5 === 0, tier = Math.floor(n / 5), over = Math.max(0, n - 10);
@@ -237,6 +252,6 @@
     return {frame, get level() { return level; }, get scale() { return scale; }, get locked() { return locked; }};
   }
 
-  root.KrampusRules = {ELF_TYPES, MUTATORS, DIFFICULTY, PERKS, PERK_BY_ID, BOUNTIES, RANKS, mulberry, pickMutator, waveSpec, waveQueue, blitzSpawn,
+  root.KrampusRules = {priorityElf, ELF_TYPES, MUTATORS, DIFFICULTY, PERKS, PERK_BY_ID, BOUNTIES, RANKS, mulberry, pickMutator, waveSpec, waveQueue, blitzSpawn,
     comboMultiplier, baseStats, applyPerk, offerPerks, pickBounties, rankFor, recordScore, createGovernor};
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -160,8 +160,47 @@ window.createWorld = function (host) {
       varying float brightness;
       void main(){float r=length(gl_PointCoord-.5);gl_FragColor=vec4(.85,.93,1.,brightness*(1.-smoothstep(.2,.5,r)));}`
   });
+  // Gathered velvet panels. Narrow the folds at the tiebacks and let the lower hem flare.
+  function curtain(side) {
+    const panel=new T.PlaneGeometry(1,1,48,24);
+    const {position,uv}=panel.attributes;
+    for(let i=0;i<position.count;i++){
+      const u=uv.getX(i),v=uv.getY(i);
+      const gather=Math.exp(-Math.pow((v-.38)/.23,2));
+      const fold=Math.cos(8*Math.PI*u+.22*Math.sin(v*6));
+      const width=.68-.40*gather+.24*v;
+      const x=side*(1.42+.085*gather)+(u-.5)*width;
+      const y=-1.75+3.52*v+.026*fold*(1-v);
+      const z=.35+(.105-.061*gather)*fold+.055*Math.sin(v*5);
+      position.setXYZ(i,x,y,z);
+    }
+    panel.computeVertexNormals();
+    return panel;
+  }
+  const drapes=[curtain(-1),curtain(1)];
+  const velvet=surface('felt',0x832638,2,6);
+  // Soft panes of moonlight across the floor. The projected rectangles share one map.
+  const moonPattern=texture(256,256,c=>{
+    c.filter='blur(6px)';
+    c.fillStyle='#ffffff';
+    c.transform(1,0,-.25,1,32,0);
+    for(const x of [46,132])for(const y of [21,132])c.fillRect(x,y,78,103);
+  });
+  const moonPool=new T.MeshBasicMaterial({map:moonPattern,color:0x749bda,transparent:true,
+    opacity:.20,depthWrite:false,blending:T.AdditiveBlending});
+  const poolPlane=new T.PlaneGeometry(6.1,6.7);
   function windowPane(p,x){const g=group(p,x,4.7,.24);g.scale.set(1.45,1.45,1.2);
     coated(box(g,0,0,0,2.84,2.94,.13,cream),surface('wood',0xc8aa89,1,2));
+    rod(g,V(-1.96,1.79,.34),V(1.96,1.79,.34),.025,.025,brass,12,.5);
+    for(const side of [-1,1]){
+      mesh(g,drapes[side<0?0:1],velvet,0,0,0);
+      ball(g,side*1.99,1.79,.34,.068,.068,.068,brass,.55);
+      ball(g,side*1.50,-.41,.40,.221,.049,.092,brass,.35);
+      const tassel=cyl(g,side*1.39,-.56,.485,.019,.054,.20,brass,12,.22);
+      tassel.rotation.z=side*.15;
+    }
+    const pool=new T.Mesh(poolPlane,moonPool);
+    pool.rotation.x=-Math.PI/2;pool.position.set(x-.72,.046,4.9);p.add(pool);
     const image=window.winterView,ox=((x+16)*.065)%1;
     const view=texture(512,512,(c,w,h)=>c.drawImage(image,ox*(image.width-image.height),0,image.height,image.height,0,0,w,h));
     const pane=mesh(g,new T.PlaneGeometry(2.55,2.66),new T.MeshBasicMaterial({map:view,color:0xcad9eb}),0,0,.08);pane.castShadow=false;
@@ -188,14 +227,20 @@ window.createWorld = function (host) {
     coated(box(hearth,0,y,.27,w,h,d,brass),surface('wood',0xceae89,1.7,.25));
   // Low flames over crossed, blackened logs.
   for(let i=0;i<4;i++)rod(hearth,V(-1.04,.31+i*.056,.78+i*.04),V(.95,.33+i*.056,.79-i*.05),.09,.105,0x493325);
+  for(const y of [.34,.51])box(hearth,0,y,1.06,2.16,.042,.055,iron,.58);
+  for(let i=-4;i<=4;i++){
+    const x=i*.25;
+    rod(hearth,V(x,.28,1.06),V(x,.6,1.10),.022,.016,iron,8,.55);
+    if(Math.abs(i)===4)ball(hearth,x,.61,1.10,.056,.065,.056,brass,.6);
+  }
   const fire=texture(128,192,(c,w,h)=>{
     c.clearRect(0,0,w,h);
     for(let i=0;i<100;i++){const x=34+random()*60,y=134+random()*28,tipX=x+(random()-.5)*44,tipY=9+random()*100;
-      const gr=c.createLinearGradient(0,tipY,0,y);gr.addColorStop(0,'rgba(255,90,7,0)');gr.addColorStop(.5,'rgba(255,111,8,.32)');gr.addColorStop(1,'rgba(255,235,133,.85)');
+      const gr=c.createLinearGradient(0,tipY,0,y);gr.addColorStop(0,'rgba(255,90,7,0)');gr.addColorStop(.5,'rgba(255,111,8,.06)');gr.addColorStop(1,'rgba(255,235,133,.32)');
       c.fillStyle=gr;c.beginPath();c.moveTo(x-8,y);c.bezierCurveTo(x-27,y-35,tipX+9,tipY+20,tipX,tipY);c.bezierCurveTo(tipX+14,tipY+35,x+21,y-29,x+9,y);c.fill()}
   });
-  const fireMat=new T.MeshBasicMaterial({map:fire,color:new T.Color(2.1,1.9,1.7),transparent:true,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide});
-  for(let i=0;i<9;i++){const f=mesh(hearth,new T.PlaneGeometry(.52,.99+i%3*.17),fireMat,(i-4)*.197,.78,.75+random()*.1);f.castShadow=false;flame.push(f)}
+  const fireMat=new T.MeshBasicMaterial({map:fire,color:new T.Color(1.75,1.15,.75),opacity:.74,transparent:true,depthWrite:false,blending:T.AdditiveBlending,side:T.DoubleSide});
+  for(let i=0;i<9;i++){const f=mesh(hearth,new T.PlaneGeometry(.54,1),fireMat,(i-4)*.197,.78,.91+random()*.1);f.castShadow=false;flame.push(f)}
   const needles=texture(192,256,(c,w,h)=>{
     c.strokeStyle='#493c27';c.lineWidth=3;c.beginPath();c.moveTo(96,254);c.quadraticCurveTo(83,130,96,7);c.stroke();
     for(let i=0;i<85;i++){const y=18+i*2.63,cx=93-6*Math.sin(y/256*Math.PI),span=4+Math.pow(y/240,.8)*63;
@@ -275,7 +320,20 @@ window.createWorld = function (host) {
   for(let i=0;i<130;i++){const t=i/129,y=.75+t*4.35,a=t*Math.PI*13,r=(5.35-y)*.34+.07;treeBulbs.push(V(Math.cos(a)*r,y,Math.sin(a)*r))}
   const treeLights=fairyLights(tree,treeBulbs,.05);
   for(let i=0;i<60;i++){const y=.8+random()*3.7,a=random()*6.28,r=(5.37-y)*.34;
-    ball(tree,Math.cos(a)*r,y,Math.sin(a)*r,.12,.14,.12,[red,brass,cream,0x236b70][i%4],.38)}
+    const x=Math.cos(a)*r,z=Math.sin(a)*r;
+    ball(tree,x,y,z,.12,.14,.12,[red,brass,cream,0x236b70][i%4],.38);
+    cyl(tree,x,y+.147,z,.035,.041,.044,brass,8,.55);
+  }
+  // A velvet ribbon with narrow gold hems drapes between the branches.
+  const ribbon=[],hem=[];
+  for(let i=0;i<=240;i++){
+    const a=i*Math.PI/30,y=.95+i/60-.12*Math.sin(3*a)**2,r=(5.46-y)*.34+.036;
+    ribbon.push(V(Math.cos(a)*r,y,Math.sin(a)*r));
+    hem.push(V(Math.cos(a)*r,y-.055,Math.sin(a)*r));
+  }
+  for(const [points,width,tint] of [[ribbon,.054,red],[hem,.017,brass]]){
+    mesh(tree,new T.TubeGeometry(new T.CatmullRomCurve3(points),240,width,6),material(tint,.24),0,0,0);
+  }
   const star=new T.Shape();for(let i=0;i<10;i++){const a=Math.PI/2+i*Math.PI/5,r=i%2?.16:.38;const x=r*Math.cos(a),y=r*Math.sin(a);if(i)star.lineTo(x,y);else star.moveTo(x,y)}star.closePath();
   const treeStar=mesh(tree,new T.ExtrudeGeometry(star,{depth:.09,bevelEnabled:false}),new T.MeshStandardMaterial({color:0xffbf57,metalness:.2,roughness:.4,emissive:0xffb347,emissiveIntensity:1.8}),0,5.78,0);
   const treeObstacle=obstacle(tree.position.x,tree.position.z,4.3,4.3,6.4);
@@ -405,7 +463,7 @@ window.createWorld = function (host) {
   const skyLight=new T.HemisphereLight(0xb1c4d9,0x76523d,.61);scene.add(skyLight);
   const key=new T.DirectionalLight(0xffc48e,1.36);key.position.set(-7,14,4);key.castShadow=true;key.shadow.mapSize.set(1024,1024);
   Object.assign(key.shadow.camera,{left:-19,right:19,top:17,bottom:-17,far:40});key.shadow.normalBias=.028;scene.add(key);
-  const moon=new T.DirectionalLight(0x9ac6ef,1.47);moon.position.set(5,6,-5);scene.add(moon);
+  const moon=new T.DirectionalLight(0x92bdff,1.47);moon.position.set(5,6,-5);scene.add(moon);
   const fireLight=new T.PointLight(0xff9736,24,15,2);fireLight.position.set(.6,1.5,-9.25);scene.add(fireLight);
   const robot=group(scene),elf=group(scene);
   robot.scale.setScalar(.7);elf.scale.setScalar(.47);
@@ -463,6 +521,9 @@ window.createWorld = function (host) {
       box(body,s*.29,1.54,-.46,.055,.16,.025,0xf56837);
       for(let j=0;j<3;j++)ball(body,s*(.46+j*.115),1.82,-.23,.044,.04,.037,brass,.6);
       box(body,s*.30,.49,-.18,.29,.23,.095,0x56605b,.55);
+      const edging=mesh(body,new T.TorusGeometry(.303,.024,6,24),material(brass,.62),s*.62,1.65,0);
+      edging.rotation.x=Math.PI/2;edging.rotation.y=s*.18;
+      for(let j=-1;j<=1;j++)ball(body,s*(.62+j*.117),1.75,-.318+j*j*.024,.026,.026,.022,brass,.6);
     }
     for(let j=0;j<7;j++){const s=(j-3)/3;
       const link=mesh(body,new T.TorusGeometry(.071,.021,6,10),material(brass,.64),s*.49,1.84-.16*(1-s*s),-.36-.07*(1-s*s));
@@ -472,6 +533,7 @@ window.createWorld = function (host) {
     const coreMat=new T.MeshStandardMaterial({color:0x1a1210,emissive:0xff7a2a,emissiveIntensity:2.4,roughness:.4});
     const core=mesh(body,new T.CylinderGeometry(.17,.17,.05,20),coreMat,0,1.45,-.5);core.rotation.x=Math.PI/2;
     const coreRing=mesh(body,new T.TorusGeometry(.2,.03,6,20),material(brass,.64),0,1.45,-.5);
+    for(let i=-1;i<=1;i++)box(body,0,1.45+i*.076,-.537,.34-Math.abs(i)*.042,.022,.026,iron,.62);
     for(const s of [-1,1]){
       cyl(body,s*.32,2.02,-.3,.07,.085,.42,brass,10,.6);cyl(body,s*.32,2.25,-.3,.095,.07,.06,iron,10,.6);
       mesh(body,sphere,coreMat,s*.5,1.52,-.44,.045,.1,.03);
@@ -483,7 +545,12 @@ window.createWorld = function (host) {
       const eye=ball(head,s*.20,.05,.29,.138,.047,.071,0xff3322,.2,3.2);eye.rotation.z=s*.28;
       const brow=box(head,s*.2,.12,.28,.26,.085,.13,0x687169,.5);brow.rotation.z=s*.31;
       const pts=[[.22,.23,0],[.37,.52,-.04],[.57,.66,-.10],[.74,.63,-.15],[.87,.45,-.19],[.83,.31,-.23]];
-      for(let j=0;j<pts.length-1;j++){const a=pts[j],b=pts[j+1];rod(head,V(s*a[0],a[1],a[2]),V(s*b[0],b[1],b[2]),.145-j*.023,.125-j*.025,j%2?0x976e41:0xb49360,9,.37)}
+      for(let j=0;j<pts.length-1;j++){
+        const a=pts[j],b=pts[j+1],start=V(s*a[0],a[1],a[2]),end=V(s*b[0],b[1],b[2]);
+        rod(head,start,end,.145-j*.023,.125-j*.025,j%2?0x976e41:0xb49360,12,.37);
+        const collar=.155-j*.024;
+        rod(head,start,start.clone().lerp(end,.2),collar,collar,iron,12,.58);
+      }
       const ear=ball(head,s*.42,.04,-.02,.18,.09,.09,iron,.4);ear.rotation.z=s*.35;
     }
     const mount=group(body,-.56,1.25,.35),guns={};
@@ -510,7 +577,7 @@ window.createWorld = function (host) {
     const display=group(base,0,.55,0),gun=blaster(display,type);gun.scale.setScalar(.64);gun.position.z=-.35;gun.rotation.z=-.18;
     const sign=texture(512,90,(c,w,h)=>{c.fillStyle='rgba(18,26,29,.92)';c.fillRect(4,6,504,76);c.strokeStyle='#e2bd86';c.lineWidth=3;c.strokeRect(4,6,504,76);c.font='bold 31px Arial';c.fillStyle='#fff4d9';c.textAlign='center';c.fillText(label.toUpperCase(),w/2,55)});
     const tag=new T.Sprite(new T.SpriteMaterial({map:sign,transparent:true,depthWrite:false}));tag.position.y=1.17;tag.scale.set(1.9,.335,1);base.add(tag);
-    return {type,base,display,x,z,respawn:0}
+    return {type,base,display,tag,x,z,respawn:0}
   }
   const pickups=[station('snowburst','Snowburst',-1.6,-5.4,0x99e4f3),station('jingle','Jingle repeater',6.4,1.2,0xffca76),station('fireball','Yule Log',-3.4,7.6,0xff7737)];
   // Batch static room geometry by material, keeping the cutaway walls independent.
@@ -555,7 +622,7 @@ window.createWorld = function (host) {
     fragmentShader:'varying float glint;void main(){float d=length(gl_PointCoord-.5);gl_FragColor=vec4(vec3(1.,.86,.62)*smoothstep(.5,.1,d)*(.15+.5*glint),1.);}'});
   const motes=new T.Points(moteGeometry,moteMaterial);motes.frustumCulled=false;scene.add(motes);
   // Krampus carries a soft warm light so he reads against the dark panelling.
-  const heroLight=new T.PointLight(0xffd4a8,7,7.5,1.5);scene.add(heroLight);
+  const heroLight=new T.PointLight(0xffd4a8,5,7.5,1.5);scene.add(heroLight);
   const treeGlow=new T.PointLight(0x7dff9a,10,10,1.6);treeGlow.position.set(tree.position.x+2.2,2.4,tree.position.z+2.2);scene.add(treeGlow);
   const frostShell=mesh(scene,new T.IcosahedronGeometry(1,1),new T.MeshStandardMaterial({
     color:0xa2f1ff,emissive:0x54b9d4,emissiveIntensity:.45,transparent:true,opacity:.37,flatShading:true,depthWrite:false
@@ -579,8 +646,20 @@ window.createWorld = function (host) {
   const shadowMap=texture(64,64,(c)=>{
     const g=c.createRadialGradient(32,32,0,32,32,32);g.addColorStop(0,'rgba(13,9,11,.75)');g.addColorStop(.53,'rgba(13,9,11,.37)');g.addColorStop(1,'rgba(13,9,11,0)');c.fillStyle=g;c.fillRect(0,0,64,64)
   });
-  const contact=new T.Mesh(new T.PlaneGeometry(1.95,1.4),new T.MeshBasicMaterial({map:shadowMap,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
-  contact.rotation.x=-Math.PI/2;scene.add(contact);
+  // Ground the tree, parcels and player even when the sun shadow map is off.
+  const contact=new T.InstancedMesh(new T.PlaneGeometry(1,1).rotateX(-Math.PI/2),
+    new T.MeshBasicMaterial({map:shadowMap,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}),
+    presents.length+steps.length+2);
+  contact.frustumCulled=false;scene.add(contact);
+  const stamp=new T.Object3D();
+  function shade(x,z,width,depth,yaw=0){
+    stamp.position.set(x,.043,z);stamp.rotation.y=yaw;stamp.scale.set(width,1,depth);stamp.updateMatrix();
+    contact.setMatrixAt(contact.count++,stamp.matrix);
+  }
+  contact.count=0;
+  shade(tree.position.x,tree.position.z,6,6);
+  for(const step of steps)shade(step.x,step.z,step.w*2,step.d*2);
+  const staticShadows=contact.count;
   const emberCount=38,embers=new Float32Array(emberCount*3),seeds=[];
   for(let i=0;i<emberCount;i++)seeds.push([random(),random(),random()]);
   const emberGeometry=new T.BufferGeometry(),emberPositions=new T.BufferAttribute(embers,3);
@@ -604,11 +683,11 @@ window.createWorld = function (host) {
     resize()
   }
   const observer=new ResizeObserver(resize);observer.observe(host);
-  let lastTime=0,trainAngle=0,trainBoost=0,dark=0,fireDim=1,heroBase=7;
+  let lastTime=0,trainAngle=0,trainBoost=0,dark=0,fireDim=1,heroBase=5;
   // Lights Out: the lamps die and the room is left to the fire, the moon and the fairy lights.
   function setDark(amount){
     if(Math.abs(amount-dark)<.002)return;dark=amount;
-    skyLight.intensity=.61-.55*dark;key.intensity=1.36-1.31*dark;moon.intensity=1.47-1.05*dark;heroBase=7+6*dark;fireDim=1-.45*dark;post.uniforms.exposure.value=1.12-.2*dark;
+    skyLight.intensity=.61-.55*dark;key.intensity=1.36-1.31*dark;moon.intensity=1.47-1.05*dark;heroBase=5+6*dark;fireDim=1-.45*dark;post.uniforms.exposure.value=1.12-.2*dark;
     for(const light of lampLights)light.intensity=29*(1-.94*dark);
     for(const shade of lampShades)shade.emissiveIntensity=.42*(1-.9*dark)
   }
@@ -620,9 +699,25 @@ window.createWorld = function (host) {
     flurry.uniforms.time.value=t;flurry.uniforms.pixelScale.value=renderer.domElement.height||400;
     moteMaterial.uniforms.time.value=t;moteMaterial.uniforms.scale.value=renderer.domElement.height||400;
     north.visible=camera.position.z>-bounds.z+.1;south.visible=camera.position.z<bounds.z-.1;west.visible=camera.position.x>-bounds.x+.1;east.visible=camera.position.x<bounds.x-.1;
-    flame.forEach((f,i)=>f.scale.y=.91+.17*Math.sin(t*6.5+i*2.5));fireLight.intensity=(24+2.5*Math.sin(t*7)+1.6*Math.sin(t*11.6))*fireDim;
-    for(const {base,display} of pickups)if(base.visible){display.rotation.y=t*1.15;display.position.y=.49+.085*Math.sin(t*2.6)}
-    contact.position.set(robot.position.x,.043,robot.position.z);contact.rotation.z=robot.rotation.y;
+    flame.forEach((f,i)=>{
+      const wave=Math.sin(t*6.5+i*2.5);
+      f.scale.y=1.42-.12*Math.abs(i-4)+.24*wave+.15*Math.sin(t*10+i);
+      f.position.y=.41+.32*f.scale.y;f.rotation.z=.16*wave;
+    });
+    fireLight.intensity=(24+2.5*Math.sin(t*7)+1.6*Math.sin(t*11.6))*fireDim;
+    for(const {base,display,tag} of pickups)if(base.visible){
+      display.rotation.y=t*1.15;display.position.y=.49+.085*Math.sin(t*2.6);
+      const distance=camera.position.distanceTo(base.position);
+      // A pad behind the player should never turn into a billboard in the lens.
+      tag.visible=distance>4.5&&distance<13;
+      tag.material.opacity=T.MathUtils.smoothstep(distance,4.5,6)*(1-T.MathUtils.smoothstep(distance,9,13));
+    }
+    contact.count=staticShadows;
+    shade(robot.position.x,robot.position.z,1.95,1.4,robot.rotation.y);
+    for(const {group:g} of presents){
+      if(g.visible&&g.parent===scene&&g.position.y<.45)shade(g.position.x,g.position.z,1.32,1.32);
+    }
+    contact.instanceMatrix.needsUpdate=true;
     const flashPower=Math.max(0,1-(performance.now()-flashAt)/95);
     flash.visible=flashPower>0;flash.scale.setScalar(.62*flashPower);
     // Krampus's fill light doubles as the muzzle flash: it jumps to the barrel and flares for a few frames.
@@ -643,7 +738,7 @@ window.createWorld = function (host) {
       string.mesh.instanceColor.needsUpdate=true
     }
     const blaze=treeShow.heat;
-    if(blaze>0){treeGlow.color.setHex(0xff842d);treeGlow.intensity=10+blaze}else{treeGlow.color.setHSL((t*.05)%1,.75,.6);treeGlow.intensity=10}
+    if(blaze>0){treeGlow.color.setHex(0xff842d);treeGlow.intensity=10+blaze}else{treeGlow.color.setHex(0xffbb62);treeGlow.intensity=12+1.4*Math.sin(t*1.7)}
     treeStar.rotation.y=t*.8;
     trainBoost=Math.max(0,trainBoost-dt);trainAngle+=dt*(.5+trainBoost*.9);
     trainCars.forEach((car,i)=>{

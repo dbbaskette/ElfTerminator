@@ -62,12 +62,15 @@ From wave 3 of Heist Night, a wave may come with a twist. Twisted waves pay an e
 | --- | --- |
 | Move and strafe | W A S D |
 | Aim | Mouse, or arrow keys |
+| Turn toward a thief | C |
 | Fire | Click, Space, F or Enter (hold to keep firing) |
 | Dash and headbutt | Shift or right click |
 | Switch blaster | Q / E, 1–4 or the mouse wheel |
 | Reload | R |
 | Pause | Esc or P |
 | Pick an upgrade | 1 / 2 / 3 or click |
+
+The amber ring fills while an elf grabs a present. A red marker means it has one, and the dashed line on the radar points toward its exit. Press C to turn toward the carrier closest to escaping, or the nearest threat if nobody is carrying. Adjust your aim with the mouse or arrows.
 
 Click the room to capture the mouse. Without mouse capture the view follows the cursor toward the screen edges.
 
